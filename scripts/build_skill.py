@@ -19,7 +19,8 @@ SKILL_FILES = ("SKILL.md", "scripts/create_project.py", "scripts/update_project.
 # pin the exact assets/manifest.json from its published ZIP in releases/manifests/.
 RELEASE_MANIFESTS = {
     "1.1.0": "523ba931ff3aca942dcce15d54a7bb1c675c1b5450d10a543e2e288352e74265",
-    "1.2.0": None,
+    "1.2.0": "a21be7523946da4d7125dc0627c4917a0d03eb32e5c8fce5bc829605ae19f046",
+    "1.2.1": None,
 }
 PRIVATE_KEY = re.compile(rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----")
 IGNORED_NAMES = {

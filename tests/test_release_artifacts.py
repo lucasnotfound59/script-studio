@@ -42,3 +42,33 @@ def test_npm_and_zip_release_the_same_skill(tmp_path):
     result = subprocess.run([sys.executable, "_工具/脚本/studio.py", "status"], cwd=work / "雨夜",
                             check=True, capture_output=True, text=True)
     assert "1-1" in result.stdout
+
+
+def test_distribution_contains_only_story_neutral_assets(tmp_path):
+    out = tmp_path / "release"
+    subprocess.run([sys.executable, "scripts/build_release.py", "--output", str(out)], cwd=ROOT, check=True)
+    plugin = out / "work.zip"
+    # Match the plugin builder's root-relative input layout.
+    import runpy
+    import shutil
+    root = tmp_path / "plugin-source"
+    (root / "dist").mkdir(parents=True)
+    shutil.copyfile(out / "script-studio.zip", root / "dist/script-studio.zip")
+    shutil.copyfile(ROOT / "package.json", root / "package.json")
+    runpy.run_path(str(ROOT / "scripts/build_work_plugin.py"))["build_work_plugin"](root, plugin)
+    forbidden = ("雾港", "雾起", "李华", "张明", "王芳", "码头", "怀表", "旧船票", "卧底", "R-LIHUA")
+
+    def check(name, data):
+        content = data.decode("utf-8")
+        if name.endswith(".json"):
+            content = json.dumps(json.loads(content), ensure_ascii=False)
+        assert not any(marker in name or marker in content for marker in forbidden), name
+    for path in (out / "script-studio.zip", plugin):
+        with ZipFile(path) as archive:
+            for entry in archive.infolist():
+                if not entry.is_dir():
+                    check(entry.filename, archive.read(entry))
+    with tarfile.open(out / "script-studio-workbench.tgz") as archive:
+        for item in archive.getmembers():
+            if item.isfile():
+                check(item.name, archive.extractfile(item).read())

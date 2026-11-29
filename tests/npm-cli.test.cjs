@@ -241,7 +241,9 @@ global.fetch=async (url,options)=>{
     assert.doesNotMatch(output,/npx/);
   }
   assert.match(ok(check({name:pkg.name,version:pkg.version})),/Up to date/);
-  fails(check('offline','offline'),/Installed 1\.2\.0\. Online version unknown\. Could not check npm.*or GitHub/);
+  const offline=check('offline','offline');
+  fails(offline,/Online version unknown\. Could not check npm.*or GitHub/);
+  assert.ok(offline.stderr.includes('Installed '+pkg.version+'.'));
   fails(check(403,{tag_name:'v2.0.0'}),/HTTP 403/);
   fails(check(404,{tag_name:'arbitrary tag'}),/Invalid semantic version/);
   fails(check({name:'other',version:'9.0.0'}),/Unexpected package/);
@@ -260,6 +262,6 @@ test('npm pack and explicit npx tarball install run offline without lifecycle sc
     assert.ok(entry.path==='package.json' || entry.path.startsWith('bin/') || entry.path.startsWith('skill-bundle/'),entry.path);
   }
   const output=ok(run('npx',['--yes','--offline','--package='+path.join(tmp,packed.filename),'script-studio','install'],{cwd:works,env}));
-  assert.match(output,/Installed 1\.2\.0/);
+  assert.ok(output.includes('Installed '+pkg.version+' at '));
   assert.ok(fs.existsSync(path.join(installed,'SKILL.md')));
 });

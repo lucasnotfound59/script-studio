@@ -39,7 +39,9 @@ def repo(tmp_path):
     put(root, "skill/scripts/create_project.py", b"# installer\n")
     put(root, "skill/scripts/update_project.py", b"# updater\n")
     put(root, RELEASED, (ROOT / RELEASED).read_bytes())
-    put(root, "template/" + VERSION, "- 工具版本：1.2.0\n- 数据格式版本：2\n".encode())
+    previous = Path("releases/manifests/1.2.0.json")
+    put(root, previous, (ROOT / previous).read_bytes())
+    put(root, "template/" + VERSION, "- 工具版本：1.2.1\n- 数据格式版本：2\n".encode())
     put(root, "template/设定/秘密.md", "保留原文\r\n".encode())
     put(root, "template/_工具/脚本/studio.py", b"print(123)\n")
     return root
@@ -82,7 +84,7 @@ def test_package_uses_only_canonical_sources(repo):
         assert names == sorted([
             PREFIX + "SKILL.md", PREFIX + "scripts/create_project.py",
             PREFIX + "scripts/update_project.py", MANIFEST,
-            BASELINES + "1.1.0.json", BASELINES + "index.json",
+            BASELINES + "1.1.0.json", BASELINES + "1.2.0.json", BASELINES + "index.json",
             TEMPLATE + "空目录/", TEMPLATE + "nested/",
             *(TEMPLATE + rel for rel in expected),
         ])
@@ -93,6 +95,7 @@ def test_package_uses_only_canonical_sources(repo):
         assert released == (repo / RELEASED).read_bytes()
         assert json.loads(archive.read(BASELINES + "index.json")) == {
             "1.1.0": hashlib.sha256(released).hexdigest(),
+            "1.2.0": hashlib.sha256((repo / "releases/manifests/1.2.0.json").read_bytes()).hexdigest(),
         }
         assert json.loads(archive.read(MANIFEST).decode("utf-8")) == {
             rel: hashlib.sha256(data).hexdigest() for rel, data in expected.items()
@@ -151,10 +154,10 @@ def test_release_guard_requires_previous_published_manifest(repo):
     archive = repo / "dist/script-studio.zip"
     good = archive.read_bytes()
     version = repo / "template" / VERSION
-    version.write_bytes(version.read_bytes().replace(b"1.2.0", b"1.2.1"))
+    version.write_bytes(version.read_bytes().replace(b"1.2.1", b"1.2.2"))
     builder = runpy.run_path(str(BUILDER))
-    builder["RELEASE_MANIFESTS"].update({"1.2.0": None, "1.2.1": None})
-    with pytest.raises(ValueError, match="published 1.2.0 manifest"):
+    builder["RELEASE_MANIFESTS"].update({"1.2.1": None, "1.2.2": None})
+    with pytest.raises(ValueError, match="published 1.2.1 manifest"):
         builder["build_skill"](repo, archive)
     assert archive.read_bytes() == good
 
