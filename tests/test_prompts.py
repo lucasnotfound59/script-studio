@@ -27,6 +27,7 @@ PROMPTS = {
     "阶段3_人物检查.md": "P-CHECK-CHAR",
     "通用_回改.md": "P-REWORK",
     "通用_复查.md": "P-RECHECK",
+    "通用_安装技能.md": "P-SKILL",
 }
 SECTIONS = ["本步骤读什么", "本步骤产出什么", "具体要求", "完成前自检", "完成后"]
 STOP = "停止，不要开始下一个任务"
@@ -54,6 +55,8 @@ KEY_CONTENT = {
     "P-RECAP": ["800", "5000", "修订号", "SUM"],
     "P-REWORK": ["需复查", "修订号"],
     "P-RECHECK": ["需复查", "正文"],
+    "P-SKILL": ["releases/latest/download/script-studio.zip", "Claude", "ChatGPT", "Gemini",
+                "新建剧本", "不认领任务"],
 }
 
 _BACKTICK_RE = re.compile(r"`([^`]+)`")
@@ -297,3 +300,59 @@ def test_readme_eight_steps():
 def test_pointer_files():
     for name in ["AGENTS.md", "CLAUDE.md", "GEMINI.md"]:
         assert read_text(TEMPLATE / name).strip() == POINTER, name
+
+
+def test_install_skill_command_routes_to_its_prompt():
+    readme = read_text(TEMPLATE / "00_先读我.md")
+    table = readme.split("## 口令表", 1)[1]
+    row = next(line for line in table.splitlines() if "安装技能" in line)
+    assert "`通用_安装技能.md`" in row and "不认领任务" in row
+    assert "安装技能" in readme.split("## 每个对话的认领流程", 1)[0]
+
+
+def test_install_skill_prompt_leaves_the_project_untouched():
+    text = read_text(PROMPT_DIR / "通用_安装技能.md")
+    produce = sections(text)["本步骤产出什么"]
+    assert "不改项目里的任何文件" in produce
+    assert "github.com/lucasnotfound59/script-studio" in text
+
+
+HANDOFF = "结束时怎么告诉编剧"
+HANDOFF_LABELS = ["【完成了】", "【可以看看】", "【下一步】", "【怎么继续】", "【整体进度】"]
+# 每个阶段结束时，【下一步】里必须预告的内容。
+NEXT_PREVIEW = {
+    "P-SETUP": ["人物", "主角"],
+    "P-CHAR": ["分集大纲", "梗概"],
+    "P-OUTLINE": ["第1集", "分场表"],
+    "P-WRITE": ["审第N集"],
+    "P-RECAP": ["写第N+1集", "分场表", "收尾检查"],
+    "P-CHECK-MAIN": ["伏笔"],
+    "P-CHECK-FORE": ["人物"],
+    "P-CHECK-CHAR": ["整部剧"],
+    "P-REWORK": ["复查"],
+    "P-RECHECK": ["继续"],
+    "P-SKILL": ["继续"],
+}
+
+
+def test_readme_defines_the_handoff_format():
+    readme = read_text(TEMPLATE / "00_先读我.md")
+    section = readme.split(f"## {HANDOFF}", 1)[1].split("\n## ", 1)[0]
+    for label in HANDOFF_LABELS:
+        assert label in section, label
+    assert "新开一个对话" in section and "这个剧本文件夹" in section
+    step8 = next(line for line in readme.splitlines() if line.startswith("8. "))
+    assert HANDOFF in step8
+
+
+def test_every_prompt_ends_with_the_handoff_format():
+    for name, text in prompt_texts().items():
+        done = sections(text)["完成后"]
+        assert HANDOFF in done and "【下一步】" in done, name
+
+
+def test_handoff_previews_the_next_stage():
+    by_id = {PROMPTS[name]: sections(text)["完成后"] for name, text in prompt_texts().items()}
+    for prompt_id, words in NEXT_PREVIEW.items():
+        for word in words:
+            assert word in by_id[prompt_id], (prompt_id, word)

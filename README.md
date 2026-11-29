@@ -11,7 +11,7 @@
 3. 打开能读写本地文件夹的 AI 助手，选中这个文件夹：
    - **Claude 桌面版**：在 Cowork 里选择这个文件夹。
    - **ChatGPT 桌面版**：在 Work 里新建任务，选择这个文件夹。
-   - **Gemini 桌面版**：在能读写本地文件夹的任务里选择这个文件夹。
+   - **Gemini 桌面版**：目前只有 Mac 版能连接本地文件夹（在任务里添加这个文件夹）；Windows 版暂时不行。
 4. 对助手说 **“开始”**。助手会先问你剧名、集数、单集时长，带你立项。
 
 之后每次写，都在这个文件夹里**新开一个对话**，说 **“继续”**。助手每做完一步都会告诉你下一句该说什么。
@@ -23,6 +23,8 @@
 ## 进阶：安装技能（可选）
 
 装了技能以后，可以在任意作品目录里说“新建剧本”，由助手自动建好项目文件夹。不想折腾的话，用上面的空白剧本就够了。
+
+最简单的装法：在任意一部剧的文件夹里对助手说 **“安装技能”**，它会一步步带你装。
 
 技能安装包：**[script-studio.zip](https://github.com/lucasnotfound59/script-studio/releases/latest/download/script-studio.zip)** · [所有版本](https://github.com/lucasnotfound59/script-studio/releases)
 
