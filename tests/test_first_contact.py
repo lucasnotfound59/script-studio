@@ -91,3 +91,23 @@ def test_agents_pointer_carries_the_official_addresses():
     text = (TEMPLATE / "AGENTS.md").read_text(encoding="utf-8")
     assert text.startswith("先读 00_先读我.md")
     assert REPO in text and NPM in text
+
+
+BLANK = REPO + "/releases/latest/download/script-studio-blank.zip"
+
+
+def test_repo_agents_file_is_a_complete_setup_guide():
+    text = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert opener(text) == opener(readme)
+    for address in (REPO, BLANK, REPO + "/releases/latest/download/script-studio.zip", NPM):
+        assert address in text, address
+    for part in ("### 空白剧本", "### 安装技能", "### 升级", "### 不要做的事", "## 维护这个仓库"):
+        assert part in text, part
+    assert SIGNAL in text and "不要自己新建、改写或拼凑" in text and "RELEASE_MANIFESTS" in text
+
+
+def test_project_agents_file_defers_to_the_entry_rules():
+    text = (TEMPLATE / "AGENTS.md").read_text(encoding="utf-8")
+    assert "以它为准" in text and SIGNAL in text and BLANK in text
+    assert "不要自己新建、改写或拼凑技能" in text

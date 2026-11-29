@@ -36,7 +36,9 @@
 
 ### 让助手带你安装（无需 Node.js）
 
-把下面这句话复制给 ChatGPT Work 或 Claude。助手一般不能替你把技能装进技能库，它会给你下载链接，并告诉你在哪里上传：
+也可以直接把仓库地址 `https://github.com/lucasnotfound59/script-studio` 发给助手，请它"读仓库根目录的 AGENTS.md，带我装上剧本工作台"。那里有写给助手的完整安装说明。
+
+或者把下面这句话复制给 ChatGPT Work 或 Claude。助手一般不能替你把技能装进技能库，它会给你下载链接，并告诉你在哪里上传：
 
 ```text
 请从 https://github.com/lucasnotfound59/script-studio/releases/latest 获取最新版 script-studio.zip，用平台自带的技能安装功能把这个官方 ZIP 原样保存到我的技能库，让我以后新开对话说“新建剧本”时就能调用它。只能用这个官方 ZIP：不要自己新建、改写或拼凑技能，也不要把我的剧本内容写进技能。如果你无法直接下载、上传或确认，请给我 ZIP 的直达链接并告诉我下一步点哪里，全程无需安装 Node.js。
