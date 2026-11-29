@@ -4,6 +4,16 @@
 
 **[下载最新安装包](https://github.com/lucasnotfound59/script-studio/releases/latest/download/script-studio.zip)** · [所有版本](https://github.com/lucasnotfound59/script-studio/releases)
 
+## 一句话安装（无需 Node.js）
+
+把下面这句话复制到 ChatGPT Work 或 Gemini：
+
+```text
+请从 https://github.com/lucasnotfound59/script-studio/releases/latest 获取最新版 script-studio.zip，用平台自带的技能安装功能把完整的「剧本工作台」保存到我的技能库，让我以后新开对话说“新建剧本”时就能调用它；如果你无法直接下载、上传或确认，请给我 ZIP 的直达链接并告诉我下一步点哪里，全程无需安装 Node.js。
+```
+
+如果助手提示需要你上传，点上方的“下载最新安装包”，把 ZIP 上传到当前平台的技能库并启用。完成后，新开一个能读写作品文件夹的对话，只说 **“新建剧本”**，看看助手是否创建了一个独立的空白项目。
+
 ### 一条命令安装
 
 电脑装有 Node.js 18 或以上时，在存放作品的文件夹打开终端，运行一次：
