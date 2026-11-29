@@ -26,7 +26,7 @@ def test_npm_and_zip_release_the_same_skill(tmp_path):
                 relative = entry.filename.split("/", 1)[1]
                 assert packed.extractfile("package/skill-bundle/" + relative).read() == zipped.read(entry)
     assets = (out / "SHA256SUMS").read_text().splitlines()
-    assert {line[66:] for line in assets} == {"script-studio.zip", tar.name}
+    assert {line[66:] for line in assets} == {"script-studio-blank.zip", "script-studio.zip", tar.name}
     for line in assets:
         assert hashlib.sha256((out / line[66:]).read_bytes()).hexdigest() == line[:64]
     work = tmp_path / "作品"
@@ -63,7 +63,7 @@ def test_distribution_contains_only_story_neutral_assets(tmp_path):
         if name.endswith(".json"):
             content = json.dumps(json.loads(content), ensure_ascii=False)
         assert not any(marker in name or marker in content for marker in forbidden), name
-    for path in (out / "script-studio.zip", plugin):
+    for path in (out / "script-studio-blank.zip", out / "script-studio.zip", plugin):
         with ZipFile(path) as archive:
             for entry in archive.infolist():
                 if not entry.is_dir():

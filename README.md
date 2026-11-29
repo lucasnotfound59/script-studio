@@ -2,17 +2,39 @@
 
 在桌面 AI 助手里写长篇电视剧。每部剧有自己的文件夹，保存分集、人物、文风、正文与进度。
 
-**[下载最新安装包](https://github.com/lucasnotfound59/script-studio/releases/latest/download/script-studio.zip)** · [所有版本](https://github.com/lucasnotfound59/script-studio/releases)
+## 开始写一部新剧（推荐）
 
-## 一句话安装（无需 Node.js）
+不用安装任何东西，四步就能开始：
 
-把下面这句话复制到 ChatGPT Work 或 Gemini：
+1. **[下载空白剧本](https://github.com/lucasnotfound59/script-studio/releases/latest/download/script-studio-blank.zip)**，解压后会得到一个「空白剧本」文件夹。
+2. 把这个文件夹改名成你的剧名，放在你平时存稿子的地方。
+3. 打开能读写本地文件夹的 AI 助手，选中这个文件夹：
+   - **Claude 桌面版**：在 Cowork 里选择这个文件夹。
+   - **ChatGPT 桌面版**：在 Work 里新建任务，选择这个文件夹。
+   - **Gemini 桌面版**：在能读写本地文件夹的任务里选择这个文件夹。
+4. 对助手说 **“开始”**。助手会先问你剧名、集数、单集时长，带你立项。
+
+之后每次写，都在这个文件夹里**新开一个对话**，说 **“继续”**。助手每做完一步都会告诉你下一句该说什么。
+
+**写第二部剧**：再下载一份空白剧本，改成新剧名就行。一部剧就是一个文件夹，互不影响。
+
+> 文件夹里的 `00_先读我.md` 是给助手看的工作规则，你不用读，也不要删。如果你自己用 Word 或记事本改过里面的文件，开工时告诉助手“我改了某某文件”。
+
+## 进阶：安装技能（可选）
+
+装了技能以后，可以在任意作品目录里说“新建剧本”，由助手自动建好项目文件夹。不想折腾的话，用上面的空白剧本就够了。
+
+技能安装包：**[script-studio.zip](https://github.com/lucasnotfound59/script-studio/releases/latest/download/script-studio.zip)** · [所有版本](https://github.com/lucasnotfound59/script-studio/releases)
+
+### 让助手带你安装（无需 Node.js）
+
+把下面这句话复制给 ChatGPT Work 或 Claude。助手一般不能替你把技能装进技能库，它会给你下载链接，并告诉你在哪里上传：
 
 ```text
 请从 https://github.com/lucasnotfound59/script-studio/releases/latest 获取最新版 script-studio.zip，用平台自带的技能安装功能把完整的「剧本工作台」保存到我的技能库，让我以后新开对话说“新建剧本”时就能调用它；如果你无法直接下载、上传或确认，请给我 ZIP 的直达链接并告诉我下一步点哪里，全程无需安装 Node.js。
 ```
 
-如果助手提示需要你上传，点上方的“下载最新安装包”，把 ZIP 上传到当前平台的技能库并启用。完成后，新开一个能读写作品文件夹的对话，只说 **“新建剧本”**，看看助手是否创建了一个独立的空白项目。
+上传完成后，新开一个能读写作品文件夹的对话，只说 **“新建剧本”**，看看助手是否创建了一个独立的空白项目。Gemini 没有技能库，请用下面的“Gemini 解压用法”。
 
 ### 一条命令安装
 
@@ -24,13 +46,15 @@ npx --yes --package=https://github.com/lucasnotfound59/script-studio/releases/la
 
 这会在当前目录创建 `script-studio/`。让能读写这个目录的助手执行 **“读 script-studio/SKILL.md，新建剧本”**。每部剧都有自己的目录。没有 Node.js 可以直接下载上面的 ZIP，解压后使用相同口令。ChatGPT 工作区的技能安装另见下节。
 
-npm 官方仓库的 `latest` 为 1.2.0 或更高版本时，还可使用短包名安装（首次公开发行需要维护者批准）：
+npm 官方仓库的 `latest` 为 1.2.0 或更高版本时，还可使用短包名安装：
 
 ```sh
 npx --yes --registry=https://registry.npmjs.org script-studio-workbench@latest install
 ```
 
 ### 检查更新与升级
+
+**用空白剧本开始的作品**：不升级也能一直写下去。想用新版时，从 [Release 页面](https://github.com/lucasnotfound59/script-studio/releases/latest) 下载新版 script-studio.zip，解压到**这部剧所在的上一级文件夹**（和剧本文件夹并排，不要放进剧本文件夹里）。然后在助手里选中这个上一级文件夹，说 **“读 script-studio/SKILL.md，把「剧名」这部剧的工具升级到新版”**。升级会先预览，并保留你的作品、自定义提示词和进度。升级完以后，照常在剧本文件夹里新开对话继续写。
 
 在助手里说 **“检查剧本工作台更新”** 查看版本，说 **“更新剧本工作台”** 更新本地安装；需要同步某部剧时，再说 **“把这部剧的工具升级到新版”**。默认按口令检查，避免打断写作。网络不可用仍可使用本地已装版本。
 
@@ -69,6 +93,6 @@ npx --yes --registry=https://registry.npmjs.org script-studio-workbench@latest u
 
 ### 维护者
 
-改动模板或 skill 后，同步更新 `package.json` 和 `template/_工具/版本.md` 的工具版本。运行 `python3 -m pytest -q` 和 `npm test`，再运行 `python3 scripts/build_release.py`。发布 `dist/script-studio.zip`、`dist/script-studio-workbench.tgz` 和 `dist/SHA256SUMS` 到与版本对应的 GitHub Release，用 `npm publish ./dist/script-studio-workbench.tgz --access public --registry=https://registry.npmjs.org` 发布同一份 tarball。Work 公开插件单独构建并送审，见 [提交准备](docs/work-plugin.md)。
+改动模板或 skill 后，同步更新 `package.json` 和 `template/_工具/版本.md` 的工具版本。运行 `python3 -m pytest -q` 和 `npm test`，再运行 `python3 scripts/build_release.py`。发布 `dist/script-studio-blank.zip`、`dist/script-studio.zip`、`dist/script-studio-workbench.tgz` 和 `dist/SHA256SUMS` 到与版本对应的 GitHub Release，用 `npm publish ./dist/script-studio-workbench.tgz --access public --registry=https://registry.npmjs.org` 发布同一份 tarball。Work 公开插件单独构建并送审，见 [提交准备](docs/work-plugin.md)。
 
 制作下一版本时，在 `scripts/build_skill.py` 的 `RELEASE_MANIFESTS` 中固定上一版本已发布 `assets/manifest.json` 的 SHA-256，保留对应的 `releases/manifests/<版本>.json`。项目升级器以这些发布记录识别被本地修改过的官方文件。

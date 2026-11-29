@@ -1,4 +1,4 @@
-"""Build the public ZIP, an offline-installable npm tarball and integrity checksums."""
+"""Build the blank project ZIP, the skill ZIP, an offline npm tarball and integrity checksums."""
 import argparse
 import hashlib
 import json
@@ -9,6 +9,7 @@ import tarfile
 import tempfile
 from zipfile import ZipFile
 
+from build_blank import ASSET as BLANK_ASSET, build_blank
 from build_skill import build_skill
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,10 +54,12 @@ def build(out):
                     key = "package/" + file.relative_to(source).as_posix()
                     if key not in paths or tar.extractfile(key).read() != file.read_bytes():
                         raise ValueError(f"npm 包内文件缺失或已改变：{key}")
+        blank = staging / BLANK_ASSET
+        build_blank(ROOT, blank)
         sums = staging / "SHA256SUMS"
         sums.write_text("".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n"
-                                for p in (zip_path, tgz)), encoding="utf-8")
-        for path in (zip_path, tgz, sums):
+                                for p in (blank, zip_path, tgz)), encoding="utf-8")
+        for path in (blank, zip_path, tgz, sums):
             path.replace(out / path.name)
     return meta["version"]
 

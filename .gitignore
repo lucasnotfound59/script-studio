@@ -7,3 +7,4 @@ skill-bundle/
 /dist/*.tgz
 /dist/SHA256SUMS
 /dist/script-studio-work-plugin.zip
+/dist/script-studio-blank.zip
