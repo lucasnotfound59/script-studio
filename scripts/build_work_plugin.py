@@ -42,7 +42,7 @@ def plugin_manifest(version: str) -> bytes:
             "category": "Creativity",
             "defaultPrompt": [
                 "新建剧本。",
-                "在我选的作品目录里新建剧本《雾港》，从集数和单集时长开始立项。",
+                "在我选的作品目录里新建剧本，从集数和单集时长开始立项。",
                 "检查更新，告诉我当前剧本项目的工具版本。",
             ],
             "websiteURL": WEBSITE,

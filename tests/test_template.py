@@ -125,7 +125,7 @@ def test_template_sections():
 
 
 def test_template_version():
-    assert parse_kv_list(read("_工具/版本.md")) == {"工具版本": "1.2.0", "数据格式版本": "2"}
+    assert parse_kv_list(read("_工具/版本.md")) == {"工具版本": "1.2.1", "数据格式版本": "2"}
 
 
 def test_template_examples_follow_table_format():
@@ -148,11 +148,11 @@ def test_template_example_rows_load_when_added(template_copy):
         row = example[example.index("`") + 1: example.rindex("`")]
         path.write_text(text.rstrip("\n") + "\n" + row + "\n", encoding="utf-8")
     pr = Project(template_copy)
-    assert pr.overview()[1].cast == ["李华", "张明"]
+    assert pr.overview()[1].cast == ["人物甲", "人物乙"]
     foreshadow = pr.foreshadows()["F01"]
     assert (foreshadow.payoff, foreshadow.actual_plant, foreshadow.actual_payoff) == (4, None, None)
     secret = pr.secrets()[0]
-    assert (secret.id, secret.related, secret.reveal) == ("S01", ["老周", "小林"], 12)
-    assert secret.knowledge_before(13, actual=False) == "老周(1)、小林(12)"
+    assert (secret.id, secret.related, secret.reveal) == ("S01", ["人物甲", "人物乙"], 12)
+    assert secret.knowledge_before(13, actual=False) == "人物甲(1)、人物乙(12)"
     assert secret.knowledge_before(13, actual=True) == ""
     assert secret.actual_reveal is None

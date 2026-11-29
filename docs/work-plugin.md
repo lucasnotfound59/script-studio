@@ -15,7 +15,7 @@ python3 -m pytest -q tests/test_work_plugin.py
 | 字段 | 草稿内容 |
 | --- | --- |
 | 显示名和分类 | Script Studio · Creativity |
-| 开场提示 | “新建剧本。”、“在我选的作品目录里新建剧本《雾港》，从集数和单集时长开始立项。”、“检查更新，告诉我当前剧本项目的工具版本。” |
+| 开场提示 | “新建剧本。”、“在我选的作品目录里新建剧本，从集数和单集时长开始立项。”、“检查更新，告诉我当前剧本项目的工具版本。” |
 | 网站 | [Script Studio 仓库](https://github.com/lucasnotfound59/script-studio) |
 | 支持 | [Script Studio Issues](https://github.com/lucasnotfound59/script-studio/issues) |
 

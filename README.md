@@ -12,7 +12,7 @@
 npx --yes --package=https://github.com/lucasnotfound59/script-studio/releases/latest/download/script-studio-workbench.tgz script-studio install
 ```
 
-这会在当前目录创建 `script-studio/`。让能读写这个目录的助手执行 **“读 script-studio/SKILL.md，新建剧本《雾港》”**。每部剧都有自己的目录。没有 Node.js 可以直接下载上面的 ZIP，解压后使用相同口令。ChatGPT 工作区的技能安装另见下节。
+这会在当前目录创建 `script-studio/`。让能读写这个目录的助手执行 **“读 script-studio/SKILL.md，新建剧本”**。每部剧都有自己的目录。没有 Node.js 可以直接下载上面的 ZIP，解压后使用相同口令。ChatGPT 工作区的技能安装另见下节。
 
 npm 官方仓库的 `latest` 为 1.2.0 或更高版本时，还可使用短包名安装（首次公开发行需要维护者批准）：
 
@@ -40,10 +40,10 @@ npx --yes --registry=https://registry.npmjs.org script-studio-workbench@latest u
 ### ChatGPT Work
 
 1. 在 ChatGPT 侧栏打开 **Plugins → Skills → Add → Upload from your computer**，选择上面的 ZIP。等扫描完成，确认技能可用。这一步每个工作区只需做一次。
-2. 在桌面 **Work** 打开新任务，选择允许保存作品的文件夹，说 **“新建剧本”**。也可以说 **“新建剧本《雾港》”**。
+2. 在桌面 **Work** 打开新任务，选择允许保存作品的文件夹，说 **“新建剧本”**。
 3. 看到新项目文件夹，且助手开始问你集数、单集时长，就可以开始立项了。以后写这部剧，在它的文件夹里新开任务，说 **“继续”**。
 
-要验证只装一次，在同一个作品目录新开另一个 Work 任务，说 **“新建剧本《第二部剧》”**。应当多出独立的项目文件夹。指定一个已经用过的剧名时，助手应提示同名。
+要验证只装一次，在同一个作品目录新开另一个 Work 任务，说 **“新建剧本”**。应当多出独立的项目文件夹。指定一个已经用过的剧名时，助手应提示同名。
 
 技能上传取决于账号和工作区权限。如果没有 Skills 或 Upload 入口，请检查工作区设置。[OpenAI 的技能安装说明](https://help.openai.com/en/articles/20001066-skills-in-chatgpt) · [Work 使用本地文件夹](https://learn.chatgpt.com/docs/get-started-with-work)
 
@@ -53,7 +53,7 @@ npx --yes --registry=https://registry.npmjs.org script-studio-workbench@latest u
 
 把同一个 ZIP 解压到作品目录中，保留里面的 `script-studio` 文件夹。在能读写该作品目录的桌面任务里说：
 
-> 读 script-studio/SKILL.md，帮我新建剧本《雾港》。
+> 读 script-studio/SKILL.md，帮我新建剧本。
 
 新剧会与解压出的工具目录并列保存。下次新建另一部剧，可以继续使用这个工具目录。
 

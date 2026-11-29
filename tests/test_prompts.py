@@ -166,7 +166,7 @@ def test_documented_pack_and_receipt_match_generated_fields(project):
     recap_prompt = read_text(PROMPT_DIR / "阶段2_更新前情.md")
     for prompt in (pack_prompt, recap_prompt):
         assert prefix + ":" in prompt and "摘要依据：手动" in prompt
-    example = re.search(r"`(- 人物/李华\.md：[^\n`]+（手动）)`", pack_prompt)[1]
+    example = re.search(r"`(- 人物/[^/\n`]+\.md：[^\n`]+（手动）)`", pack_prompt)[1]
     assert parse_manifest("## 本包校验码清单\n" + example)[0].line() == example
 
     write_text(project, "写作包/第004集.md", pack.text)
