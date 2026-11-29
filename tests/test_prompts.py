@@ -298,8 +298,10 @@ def test_readme_eight_steps():
 
 
 def test_pointer_files():
-    for name in ["AGENTS.md", "CLAUDE.md", "GEMINI.md"]:
+    for name in ["CLAUDE.md", "GEMINI.md"]:
         assert read_text(TEMPLATE / name).strip() == POINTER, name
+    # AGENTS.md also lists the official addresses after the pointer.
+    assert read_text(TEMPLATE / "AGENTS.md").split("\n", 1)[0] == POINTER
 
 
 def test_install_skill_command_routes_to_its_prompt():

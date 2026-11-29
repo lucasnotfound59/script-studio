@@ -9,12 +9,18 @@ description: 为编剧创建可持续写作的长篇电视剧项目。用户说�
 
 在用户授权的作品目录下建一个独立的项目子文件夹，随后交给项目自己的立项流程。编剧只需要说“新建剧本”。安装包可重复用于多部剧。
 
-1. 以当前任务已经选定且允许写入的作品目录为父目录。若没有这样的目录，只请编剧选择一次保存位置。技能包可能位于另一个目录，定位本说明旁的 `scripts/create_project.py` 和 `assets/template/`。解压使用时，若用户选定的目录就是 `script-studio/` 本身，请选它外面的作品目录。
+剧本的资料只存在项目文件夹里。不要把剧本内容写进技能、记忆或对话附件，不要自己新建或改写技能，也不要让编剧上传或粘贴剧本文件。
+
+1. 以当前任务已经选定且允许写入的作品目录为父目录。若没有这样的目录，停下来告诉编剧：在电脑上建一个放剧本的文件夹（例如"文稿"里的"我的剧本"），在这个应用里新开对话并选中它，再说"新建剧本"。只请编剧选这一次。技能包可能位于另一个目录，定位本说明旁的 `scripts/create_project.py` 和 `assets/template/`。解压使用时，若用户选定的目录就是 `script-studio/` 本身，请选它外面的作品目录。
 2. 从用户的话里取明确给出的剧名。只说“新建剧本”时直接用默认临时名称，稍后立项时可以定名。将剧名作为普通字符串参数传递，使用宿主的参数数组或安全引用，避免把作品名当作命令。向安装脚本传入**实际授权的父目录路径**。例如，在已授权的作品目录中，使用当前运行环境的 Python 3.9 或以上执行以下命令（把脚本占位符换成本说明旁的实际脚本路径）：
    - 只有口令：`python3 "<技能目录>/scripts/create_project.py" --parent "."`
    - 指定剧名：`python3 "<技能目录>/scripts/create_project.py" --parent "." --name "<编剧指定的剧名>"`
 3. 读返回结果。成功才向用户报告新建的文件夹名。指定的剧名已存在时说明冲突，询问换名或继续已有项目。校验错误、写入失败时报告原因；先解决错误再重试。
-4. 从**新项目**打开 `00_先读我.md` 和 `进度.md`，接着执行 1-1「立项与设定」，使用编剧给过的剧名，开始问集数、单集时长等。之后的新对话在这部剧的文件夹里说“继续”。
+4. 先用大白话告诉编剧三件事：
+   - 新剧的文件夹建好了，叫什么、在哪个文件夹里；
+   - 这个对话接着帮他立项；
+   - **以后每次写这部剧**：新开一个对话，选中这部剧自己的文件夹（不是现在选的这个上一级文件夹），说“继续”。新对话里助手的第一句以【剧本工作台已连接】开头，就说明选对了。
+5. 从**新项目**打开 `00_先读我.md` 和 `进度.md`，按里面的规则接着执行 1-1「立项与设定」，使用编剧给过的剧名，开始问集数、单集时长等。
 
 ## 解压后使用（含 Gemini）
 
@@ -27,4 +33,4 @@ description: 为编剧创建可持续写作的长篇电视剧项目。用户说�
 - 本地 npm 安装：在包含 `script-studio/` 的作品父目录运行 `npx --yes --registry=https://registry.npmjs.org script-studio-workbench@latest check-update`。首次运行可能需要下载 CLI。若 npm 暂不可达，使用同一官方 GitHub Release 的 tarball 替代包名：`npx --yes --package=https://github.com/lucasnotfound59/script-studio/releases/latest/download/script-studio-workbench.tgz script-studio check-update`。已解压 ZIP 而未通过 npm 安装时，直接从官方仓库的 Releases/latest 查稳定版标签，和模板工具版本比较。网络不可用时报告已知的本地版本，线上版本标为“未核实”。
 - 编剧说“更新工具”时，用同一条 npm 命令把子命令换成 `update`。从更新后的安装目录继续操作。用 ZIP 分发的技能可从官方 Release 下载新版 `script-studio.zip`，按同版本 SHA256SUMS 校验并解压到新的空目录。宿主托管的 skill 或插件通过宿主自身的更新入口安装新版。
 - 已有项目：用新技能目录中的 `scripts/update_project.py --project "<当前项目>"` 先预览（由 Python 3.9+ 运行）。用户要求升级且兼容时，使用相同参数加 `--apply`。按实际输出报告版本和备份位置；遇到冲突先说明。项目数据格式需要迁移或宿主不能安全执行升级器时，保留当前项目并解释原因。
-- 官方来源：https://github.com/lucasnotfound59/script-studio/releases/latest 。确认使用的包名为 `script-studio-workbench`。
+- 官方来源：仓库 https://github.com/lucasnotfound59/script-studio ，发布页 https://github.com/lucasnotfound59/script-studio/releases/latest ，npm 包 https://www.npmjs.com/package/script-studio-workbench 。确认使用的包名为 `script-studio-workbench`。

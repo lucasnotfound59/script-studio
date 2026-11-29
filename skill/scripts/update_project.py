@@ -21,12 +21,14 @@ sha256 = _installer["sha256"]
 
 VERSION = "_工具/版本.md"
 GUIDES = {"00_先读我.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md"}
+# Shipped and upgraded like the guides, but older templates may lack it.
+WRITER_GUIDE = "00_编剧先看这里.txt"
 TOOL_DIRS = ("_工具/提示词/", "_工具/脚本/")
 BACKUPS = "_备份"
 
 
 def owned(key):
-    return key in GUIDES or key == VERSION or key.startswith(TOOL_DIRS)
+    return key in GUIDES or key in (WRITER_GUIDE, VERSION) or key.startswith(TOOL_DIRS)
 
 
 def checked(path, *, directory=False):
