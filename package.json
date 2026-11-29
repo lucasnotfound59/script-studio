@@ -1,0 +1,27 @@
+{
+  "name": "script-studio-workbench",
+  "version": "1.2.0",
+  "description": "Install and update the Script Studio screenplay workbench in a works folder",
+  "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lucasnotfound59/script-studio.git"
+  },
+  "bugs": "https://github.com/lucasnotfound59/script-studio/issues",
+  "bin": {
+    "script-studio": "bin/script-studio.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "files": [
+    "bin",
+    "skill-bundle"
+  ],
+  "scripts": {
+    "test": "node --test tests/npm-cli.test.cjs"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
