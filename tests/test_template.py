@@ -125,7 +125,7 @@ def test_template_sections():
 
 
 def test_template_version():
-    assert parse_kv_list(read("_工具/版本.md")) == {"工具版本": "1.2.1", "数据格式版本": "2"}
+    assert parse_kv_list(read("_工具/版本.md")) == {"工具版本": "1.2.2", "数据格式版本": "2"}
 
 
 def test_template_examples_follow_table_format():
