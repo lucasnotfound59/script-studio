@@ -9,15 +9,15 @@
 电脑装有 Node.js 18 或以上时，在存放作品的文件夹打开终端，运行一次：
 
 ```sh
-npx --yes --registry=https://registry.npmjs.org script-studio-workbench@latest install
+npx --yes --package=https://github.com/lucasnotfound59/script-studio/releases/latest/download/script-studio-workbench.tgz script-studio install
 ```
 
 这会在当前目录创建 `script-studio/`。让能读写这个目录的助手执行 **“读 script-studio/SKILL.md，新建剧本《雾港》”**。每部剧都有自己的目录。没有 Node.js 可以直接下载上面的 ZIP，解压后使用相同口令。ChatGPT 工作区的技能安装另见下节。
 
-也可通过 GitHub Release 运行相同的安装器：
+npm 官方仓库的 `latest` 为 1.2.0 或更高版本时，还可使用短包名安装（首次公开发行需要维护者批准）：
 
 ```sh
-npx --yes --package=https://github.com/lucasnotfound59/script-studio/releases/latest/download/script-studio-workbench.tgz script-studio install
+npx --yes --registry=https://registry.npmjs.org script-studio-workbench@latest install
 ```
 
 ### 检查更新与升级
@@ -30,6 +30,8 @@ npx --yes --package=https://github.com/lucasnotfound59/script-studio/releases/la
 npx --yes --registry=https://registry.npmjs.org script-studio-workbench@latest check-update
 npx --yes --registry=https://registry.npmjs.org script-studio-workbench@latest update
 ```
+
+通过 GitHub Release 安装时，同一条安装命令也支持把末尾的 `install` 换成 `update`，获取 GitHub 标记的最新稳定版。
 
 **直接解压 ZIP 的用户**，请在 [Release 页面](https://github.com/lucasnotfound59/script-studio/releases/latest) 查看稳定版。下载同一 Release 的 ZIP 与 SHA256SUMS，核对 SHA-256 后解压到新的空目录，并让助手读取新版的 SKILL.md。
 
