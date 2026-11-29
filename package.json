@@ -1,6 +1,6 @@
 {
   "name": "script-studio-workbench",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "description": "Install and update the Script Studio screenplay workbench in a works folder",
   "license": "UNLICENSED",
   "repository": {
