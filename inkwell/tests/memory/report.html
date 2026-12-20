@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; img-src data:">
+<title>Inkwell 0.7.0 · 检索实测</title>
+<style>
+:root { color-scheme:light dark; --paper:#fcfbf6; --ink:#232f29; --muted:#5b685f; --edge:#d7ddd4; --mark:#32604b; --wash:#ebefe7; --rust:#925030; --track:#e4e6de; }
+@media (prefers-color-scheme:dark){:root { --paper:#1e2420; --ink:#eeeae3; --muted:#b0bcb2; --edge:#424b43; --mark:#add2b9; --wash:#303f34; --rust:#edb48b; --track:#3c443d; }}
+*{box-sizing:border-box}
+body{background:var(--paper);color:var(--ink);margin:0;font:15px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1000px;margin:auto;padding:32px clamp(18px,5vw,56px) 60px}
+header,nav,.controls,.line{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid var(--edge);padding-bottom:14px;justify-content:space-between}
+.brand{font:bold 26px Georgia;color:var(--mark);letter-spacing:-1px}
+h1,h2,p{margin:0}
+h1,h2,blockquote {font-family:"Songti SC","STSong",serif}
+h1{font-size:clamp(29px,5vw,44px);font-weight:700;margin:27px 0 5px;line-height:1.35}
+h2{font-size:24px;margin:27px 0 6px}
+p{max-width:55em;color:var(--muted)}
+small, .dim,label {color:var(--muted);font-size:13px}
+select,input,button{font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--edge);border-radius:6px;padding:6px 10px}
+select,button,summary{cursor:pointer} button:hover{background:var(--wash)}
+select{margin-left:5px}
+nav{margin:22px 0 7px}
+nav button {padding:5px 15px}
+button[aria-pressed="true"]{background:var(--mark);border-color:var(--mark);color:var(--paper)}
+button:focus-visible,summary:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--mark);outline-offset:3px}
+.controls {padding:16px 0;border-bottom:1px solid var(--edge)}
+.controls label:last-of-type {margin-left:auto}
+.live {color:var(--mark);font-weight:600;padding:13px 0;font-size:17px}
+.bars{border-bottom:1px solid var(--edge);padding:0 0 13px}
+.metric{display:grid;grid-template-columns:108px minmax(80px,1fr) 112px 100px;align-items:center;gap:14px;margin:12px 0}
+.metric> :nth-child(n+3){text-align:right}
+progress{display:block;width:100%;height:9px;border-radius:20px;overflow:hidden;appearance:none;border:none;color:var(--mark);background:var(--track)}
+progress::-webkit-progress-bar{background:var(--track)}progress::-webkit-progress-value{background:var(--mark)}progress::-moz-progress-bar{background:var(--mark)}
+.metric.lead strong{color:var(--mark)}
+.metric:not(.lead) progress{opacity:.72}
+.filters{display:flex;gap:12px;flex-wrap:wrap;margin:15px 0;align-items:center}
+.filters input[type=search]{width:min(100%,285px)}
+input[type=checkbox]{accent-color:var(--mark)}
+.questions details{border-top:1px solid var(--edge)}
+.questions details[open]{background:var(--wash)}
+.questions summary,.qhead{list-style:none;display:grid;grid-template-columns:70px minmax(0,1fr) repeat(3,62px);align-items:baseline;gap:10px;padding:12px 9px}
+.questions summary::-webkit-details-marker {display:none}
+summary:hover{color:var(--mark)}
+summary small:before{content:"＋ ";color:var(--mark)}
+details[open] summary small:before{content:"− "}
+.qhead{color:var(--muted);font-size:12px}
+summary span:nth-last-child(-n+3),.qhead span:nth-last-child(-n+3){text-align:center}
+.miss{color:var(--rust)}
+.match{color:var(--mark);font-weight:600}
+.answer{padding:0 28px 16px 89px}
+blockquote{margin:8px 0 12px;padding-left:12px;border-left:2px solid var(--mark);font-size:17px;color:var(--ink)}
+table{border-collapse:collapse;width:100%;margin:15px 0}
+th,td{padding:11px 6px;border-bottom:1px solid var(--edge);text-align:right;font-size:14px}
+th{font-weight:500;color:var(--muted);font-size:13px}
+th:first-child,td:first-child{text-align:left}
+aside{border-top:2px solid var(--mark);margin-top:30px;padding:13px 0}
+aside p{font-size:13.5px;margin:7px 0}
+[hidden]{display:none!important}
+@media(max-width:700px){
+ .controls label:last-of-type{margin-left:0}
+ .metric{grid-template-columns:70px minmax(26px,1fr) 64px 63px;gap:7px;font-size:13px}
+ .metric>small{font-size:12px}
+ .questions summary,.qhead{grid-template-columns:minmax(0,1fr) 38px 38px 38px;gap:5px;padding:10px 3px;font-size:13px}
+ .qhead span:first-child, .questions summary small{display:none}
+ .answer{padding:0 12px 12px}
+ th,td{font-size:12px;padding:8px 3px}
+ main{padding-top:20px}
+}
+</style>
+</head>
+<body>
+<main>
+<header><span class="brand">Inkwell</span><small>0.7.0　/　本机验收　·　2026.12.18</small></header>
+<h1>哪一段是你要找的原文？</h1>
+<p>60 道中文问题，每题预先指定一段原文。比较关键词、向量和混合检索，点开题目可以读到依据。全部结果已保存在这一页，切换选项不会调用模型。</p>
+<nav aria-label="报告内容"><button id="quality" aria-pressed="true">检索质量</button><button id="speed" aria-pressed="false">速度与占用</button></nav>
+<section id="answers">
+<div class="controls">
+<label>题集<select id="group"><option>独立题</option><option>开发题</option><option value="">全部题目</option></select></label>
+<label>命中范围<select id="k"><option value="5">前 5</option><option value="10">前 10</option><option value="1">首位</option></select></label>
+<label>向量维度<select id="dimensions"><option>1024</option><option>512</option></select></label>
+<label>方向<select id="task"><option value="">全部</option><option>剧情</option><option>人物心理</option><option>文风</option></select></label>
+</div>
+<div id="headline" class="live" aria-live="polite"></div>
+<div id="bars" class="bars"></div>
+<h2>逐题看结果</h2>
+<p>数字是指定原文的名次，横线表示没有进入前 10。下方筛选只影响题目清单。</p>
+<div class="filters"><input aria-label="搜索题目" id="query" type="search" placeholder="搜问题或原文中的字词"><label><input type="checkbox" id="missed"> 只看混合检索未命中</label><small id="total"></small></div>
+<div class="qhead"><span>编号</span><span>问题</span><span>关键词</span><span>向量</span><span>混合</span></div>
+<div id="items" class="questions"></div>
+</section>
+<section id="timings" hidden>
+<div class="controls">
+<label>运行记录<select id="run"></select></label>
+<label>资料规模<select id="volume"><option value="1000000">百万字</option><option value="100000">十万字</option></select></label>
+</div>
+<h2>从应用发起请求到收到结果</h2>
+<p>模型已载入。通过签名应用的本机 HTTP 服务测量，每项 30 次。包括检索和返回数据的时间，不含在线生成、页面绘制和键入防抖。</p>
+<div id="speedTable"></div>
+<h2>索引与内存</h2>
+<div id="resources"></div>
+<p class="dim">峰值 RSS 为本地服务和推理助手的采样合计，未包含 WebKit 窗口和 Codex。每次运行的系统负载和磁盘缓存不同。首次建立索引使用开发测试程序，计时不含模型下载。</p>
+</section>
+<aside><b>如何理解结果</b>
+<p>测试机为 Apple M4、24 GB 统一内存、macOS 27.0.1。使用本机 Qwen3-Embedding-0.6B Q8_0 和 Metal。没有对 8 GB 机型做实测。</p>
+<p>开发题用于调整排序，36 题对应 72 个候选文档。独立题在确定权重后编写，24 题对应 96 个候选文档。每题只有一个预设目标，其他合理答案也可能被记作未命中。命中率只衡量原文能否被找回，不代表续写质量或自动识别设定的准确率。</p>
+<p>默认检索 7 段。为比较前 5 和前 10，质量测试取 10 段。界面中的正常创作和角色视角还会过滤不允许引用的素材。这里的题目与百万字性能稿均为独立合成材料。</p>
+</aside>
+</main>
+<script type="application/json" id="data">TEST_DATA</script>
+<script>
+"use strict"
+const $=id=>document.getElementById(id)
+const payload=JSON.parse($("data").textContent)
+const mk=(tag,txt,cls)=>{const el=document.createElement(tag); if(txt!==undefined)el.textContent=txt; if(cls)el.className=cls; return el}
+const keys=()=>["fulltext1024","semantic"+$("dimensions").value,"hybrid"+$("dimensions").value]
+const titles=["关键词","向量","混合"]
+function median(arr) {const a=arr.slice().sort((a,b)=>a-b);return (a[Math.floor(a.length/2)]+a[Math.floor((a.length-1)/2)])/2}
+function render(){
+ const k=Number($("k").value)
+ const list=payload.queries.filter(q=>(!$("group").value||q.group===$("group").value)&&(!$("task").value||q.task===$("task").value))
+ const hit=(q,key)=>q.methods[key].rank>0&&q.methods[key].rank<=k
+ const total=list.filter(q=>hit(q,keys()[2])).length
+ $("headline").textContent="混合检索命中 "+total+" / "+list.length+" 题"+(list.length?"　"+(total*100/list.length).toFixed(1)+"%":"")
+ const bars=$("bars");bars.replaceChildren()
+ const head=mk("div",undefined,"metric")
+ for(const title of ["检索方式","","命中率","耗时中位数"])head.append(mk("small",title))
+ bars.append(head)
+ keys().forEach((method,i)=>{
+   const n=list.filter(q=>hit(q,method)).length
+   const line=mk("div",undefined,"metric"+(i===2?" lead":""))
+   const bar=mk("progress");bar.max=Math.max(1,list.length);bar.value=n;bar.setAttribute("aria-label",titles[i]+"命中数")
+   line.append(mk(i===2?"strong":"span",titles[i]),bar,mk("strong",list.length?(n*100/list.length).toFixed(1)+"%":"—"),
+    mk("small",list.length?median(list.map(q=>q.methods[method].ms)).toFixed(1)+" ms":"—"))
+   bars.append(line)
+ })
+ const items=$("items")
+ items.replaceChildren()
+ const filtered=list.filter(q=>(!$("missed").checked||!hit(q,keys()[2]))&&(q.q+q.evidence).includes($("query").value.trim()))
+ $("total").textContent=filtered.length+" 道题"
+ for(const q of filtered){
+    const row=mk("details"),summary=mk("summary"),entry=mk("div",undefined,"answer")
+    summary.append(mk("small",(q.group==="独立题"?"B":"A")+String(q.number).padStart(2,"0")),mk("span",q.q))
+    keys().forEach(key=>{const n=q.methods[key].rank;summary.append(mk("span",n||"—",hit(q,key)?"match":"miss"))})
+    entry.append(mk("small",q.task+"　·　"+q.expected),mk("blockquote",q.evidence),
+      mk("small",keys().map((key,i)=>titles[i]+" "+q.methods[key].ms.toFixed(2)+" ms").join("　")))
+    row.append(summary,entry);items.append(row)
+ }
+ if(!filtered.length)items.append(mk("p","没有满足当前筛选条件的题目。"))
+}
+const dataTable=(target,rows)=>{
+  const t=mk("table")
+  rows.forEach((cells,i)=>{const row=mk("tr");cells.forEach(c=>row.append(mk(i?"td":"th",c)));t.append(row)})
+  $(target).replaceChildren(t)
+}
+function timed(){
+ const vol=$("volume").value
+ const m=payload.performance.packaged[$("run").value][vol],idx=payload.performance.index[vol]
+ const rows=[["热查询","中位数","P95","最慢"]]
+ for(const [k,label] of [["fulltext","关键词"],["hybrid","混合"],["context","上下文预览"]]){
+   rows.push([label,...["median","p95","maximum"].map(f=>m[k][f].toFixed(1)+" ms")])
+ }
+ dataTable("speedTable",rows)
+ const info=[["指标","实测值"],["合成语料",idx.han.toLocaleString("zh-CN")+" 汉字"],["首次向量化",(idx.vectorMs/1000).toFixed(1)+" 秒"],
+  ["首次载入模型",(m.loadMs/1000).toFixed(2)+" 秒"],["数据库与日志",(m.dbBytes/1e6).toFixed(2)+" MB"],
+  ["服务与助手峰值 RSS",(m.peakRSS/1e9).toFixed(3)+" GB"],["全量索引片段",idx.chunks.toLocaleString("zh-CN")]]
+ if(m.singleEdit)info.push(["改动一个段落后复用",m.singleEdit.sameIdDigestVector+" / "+m.singleEdit.prior+" 个片段"])
+ const timers=payload.performance.timers
+ if(timers?.unloadSecondsAfterSettled)info.push(["默认空闲释放 · 单独计时",timers.unloadSecondsAfterSettled.toFixed(2)+" 秒"])
+ dataTable("resources",info)
+}
+for(const name of Object.keys(payload.performance.packaged))$("run").append(mk("option",name))
+$("run").value="安装版二"
+for(const id of ["group","k","dimensions","task","missed"])$(id).onchange=render
+$("query").oninput=render
+for(const id of ["volume","run"])$(id).onchange=timed
+for(const id of ["quality","speed"])$(id).onclick=()=>{
+  $("answers").hidden=id!=="quality";$("timings").hidden=id!=="speed"
+  for(const name of ["quality","speed"])$(name).setAttribute("aria-pressed",String(name===id))
+}
+render()
+timed()
+</script>
+</body>
+</html>

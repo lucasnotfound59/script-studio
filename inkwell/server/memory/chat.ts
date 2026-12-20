@@ -1,0 +1,60 @@
+import { type Book, Problem } from "../files.ts"
+import { type Codex } from "../codex.ts"
+import { askCustom } from "../custom.ts"
+import { askGoogle } from "../google.ts"
+import { askDesktop } from "../handoff.ts"
+import { type Emit, parseAnswer } from "../protocol.ts"
+import { writingGate } from "../rules.ts"
+import type { Answer, RequestBody } from "../../shared/types.ts"
+import type { Gate } from "../../shared/workbench.ts"
+import type { HistoryTurn } from "../../shared/memory.ts"
+import { assemble, dependenciesValid } from "./context.ts"
+import type { MemoryHub } from "./hub.ts"
+
+export async function respond(hub:MemoryHub,book:Book,ask:RequestBody,gate:Gate,codex:Codex,
+  emit:Emit,signal:AbortSignal,start:()=>void) {
+  const {bundle,packets,history}=await assemble(hub,book,ask,gate)
+  const valid=async()=>{
+    const live=await writingGate(book,ask.path,ask.mode)
+    if(!live.open || live.identity!==gate.identity || !dependenciesValid(book,bundle.trace))return false
+    return !bundle.memoryRevision || await hub.call(book,"revision")===bundle.memoryRevision
+  }
+  signal.throwIfAborted()
+  if(!await valid())throw new Problem("引用或写作规则刚有变化，请刷新上下文后重试。",409)
+  if(ask.provider==="codex"&&bundle.memoryRevision)await hub.call(book,"invalidateThread",{scope:bundle.scope})
+  start()
+  emit({type:"context",stage:gate.stage,docs:gate.docs.map(d=>d.path),identity:gate.identity,bundle})
+  const answer:Answer={version:ask.version,reply:"",edits:[]}
+  let model="",deltas=0
+  for(const [i,packet] of packets.entries()){
+    signal.throwIfAborted()
+    if(i && !await valid())throw new Problem("资料已改变，已停止后续分段检查。请刷新后重新检查全文。")
+    const multipart=packets.length>1
+    const prefix=multipart?answer.reply+(i?"\n\n":"")+"第 "+(i+1)+" / "+packets.length+" 段\n":""
+    const relay:Emit=e=>emit(e.type==="preview"&&multipart?{...e,reply:prefix+e.reply,replacement:""}:e)
+    if(multipart)emit({type:"status",message:"正在检查全文 "+(i+1)+" / "+packets.length})
+    const {input}=packet
+    const result=ask.provider==="codex"
+      ?await codex.ask(multipart?undefined:book,bundle.thread+"-"+i,input,relay,signal,undefined,
+        history.length?JSON.stringify({...JSON.parse(input),discussion:undefined}):undefined)
+      :ask.provider==="custom"?await askCustom(ask.custom!,input,history,relay,signal)
+      :ask.provider==="antigravity"?await askGoogle(input,history,ask.google!.model,relay,signal)
+      :await askDesktop(book,packet.ask,input,relay,signal)
+    signal.throwIfAborted()
+    const parsed=parseAnswer(result.raw,packet.ask)
+    model=result.model
+    deltas+=result.deltas
+    if(parsed.version!==ask.version)answer.version="stale-"+ask.version
+    answer.reply=prefix+parsed.reply
+    if(!multipart)answer.edits=parsed.edits.map(e=>({...e,line:e.line+packet.lineOffset}))
+  }
+  if(!await valid()){
+    answer.reply+="\n\n引用、作者决定或工作步骤在生成期间发生变化。以下内容仅供参考，请重新核对后生成。"
+    answer.version="stale-"+ask.version
+  }
+  if(answer.version===ask.version && !answer.edits.length && packets.length===1 && answer.reply.length<=8000){
+    const turns:HistoryTurn[]=[...history.slice(-10),{role:"user",content:ask.prompt},{role:"assistant",content:answer.reply}]
+    hub.notify(book,"recentTurns",{scope:bundle.scope,turns,thread:ask.provider==="codex"?bundle.thread:undefined,profile:bundle.profile,currentHash:bundle.currentHash})
+  }
+  emit({type:"result",answer,model,deltas})
+}

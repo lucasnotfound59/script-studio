@@ -1,0 +1,42 @@
+{
+  "name": "inkwell-local",
+  "private": true,
+  "version": "0.8.2",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "npm run check && vite build",
+    "start": "node server/main.ts",
+    "test": "node --test tests/*.test.ts",
+    "test:workflow": "python3 -B tests/workflow_suite.py -v",
+    "build:mac": "python3 -I -B macos/tools/build_app.py",
+    "test:mac": "python3 -B tests/packaged_mac.py artifacts/Inkwell.app",
+    "test:updates": "python3 -B tests/mac_updates.py",
+    "prepare:github": "python3 -B macos/tools/prepare_github.py",
+    "package:mac": ".runtime/packager/bin/python -B macos/tools/package_media.py"
+  },
+  "dependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
+    "diff": "^9.0.0",
+    "fflate": "^0.8.4",
+    "lucide-react": "^1.92.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4"
+  }
+}

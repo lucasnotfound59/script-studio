@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+  <title>Inkwell · 中文小说与剧本工作台</title>
+  <style>
+    *{box-sizing:border-box}
+    html{color:#26392f;background:#f9f8f2;font:16px/1.8 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+    body{margin:auto;max-width:1480px;padding:0 5vw}
+    header,footer,.brand,.views,figcaption,.support{display:flex;align-items:center}
+    header{padding:27px 0 23px;justify-content:space-between;border-bottom:1px solid #d5dccf;gap:16px}
+    .brand{gap:10px;font:bold 30px/1 Georgia,serif;letter-spacing:-1px;color:#244d3c}
+    header span,.version{font-size:13px;letter-spacing:.04em;color:#526858}
+    .brand img{width:36px}
+    h1,h2,h3,p,figure{margin:0}
+    h1,h2{font-family:"Songti SC",STSong,"Noto Serif CJK SC",SimSun,serif}
+    h1{font-size:clamp(34px,3.1vw,48px);line-height:1.47;letter-spacing:.02em;margin:11px 0 18px}
+    .lead{font-size:16px;color:#41554a;max-width:24em}
+    .spread{display:grid;grid-template-columns:minmax(280px,1fr) minmax(0,2.3fr);gap:4.2vw;padding:clamp(36px,4.8vw,74px) 0 3.2vw;align-items:center}
+    .copy{position:relative}
+    .shore{width:90%;max-width:355px;display:block;margin-top:4px}
+    .views{gap:6px;margin-bottom:17px;flex-wrap:wrap}
+    .views span{color:#59695b;font-size:12px;margin-right:6px}
+    .views label{border-radius:30px;cursor:pointer;padding:5px 15px;font-size:14px;color:#365241}
+    .views label:hover{background:#e2e9dd}
+    input{position:absolute;clip-path:inset(50%);width:1px;height:1px}
+    figure{display:none}
+    figure img{width:100%;height:auto;display:block;border:1px solid #d6dbce;border-radius:12px;box-shadow:0 14px 43px #21332412}
+    figcaption{font-size:14px;color:#4b5c51;min-height:56px;line-height:1.75;padding-top:12px;gap:12px}
+    figcaption b{color:#527861;font:italic 20px Georgia,serif}
+    #novel:checked~.views [for=novel],#script:checked~.views [for=script],#import:checked~.views [for=import],#review:checked~.views [for=review],#focus:checked~.views [for=focus],#memory:checked~.views [for=memory],#context:checked~.views [for=context]{background:#285740;color:#fffff9}
+    #novel:focus-visible~.views [for=novel],#script:focus-visible~.views [for=script],#import:focus-visible~.views [for=import],#review:focus-visible~.views [for=review],#focus:focus-visible~.views [for=focus],#memory:focus-visible~.views [for=memory],#context:focus-visible~.views [for=context]{outline:2px solid #43654d;outline-offset:3px}
+    #novel:checked~.novel,#script:checked~.script,#import:checked~.import,#review:checked~.review,#focus:checked~.focus,#memory:checked~.memory,#context:checked~.context{display:block}
+    .support{border-block:1px solid #d5dccf;gap:20px;padding:23px 0;justify-content:space-between}
+    h2{font-size:24px}
+    .support p{color:#41554a;font-size:14px}
+    a{display:inline-block;color:#fffefa;background:#285740;text-decoration:none;padding:10px 22px;border-radius:8px;font-size:14px;white-space:nowrap}
+    a:hover{background:#184831}
+    .support nav {display:flex;flex-direction:column;align-items:center;gap:4px}
+    .support .example{background:transparent;color:#285740;padding:4px 6px;font-size:13px;text-decoration:underline;text-underline-offset:4px}
+    footer{justify-content:space-between;gap:24px;color:#59695b;font-size:12px;padding:20px 0 36px;align-items:flex-start}
+    footer p{max-width:53em}
+    @media(max-width:960px){.spread{display:block}.copy{padding-right:33%}.shore{position:absolute;right:0;bottom:0;width:31%}
+      .lead{max-width:36em}.views{margin-top:28px}footer{flex-wrap:wrap;gap:12px}}
+    @media(max-width:640px){body{padding-inline:20px}.brand{font-size:23px;gap:5px}.brand img{width:27px}header span{font-size:11px}
+      .copy{padding-right:0}.shore{width:95px;top:2px}.views span{display:none}.views{gap:2px;justify-content:space-between}
+      h1{font-size:30px}.lead{font-size:15px}.views label{font-size:13px;padding:5px 9px}
+      .support{align-items:flex-start;flex-direction:column}.support p{margin-top:6px}figcaption{font-size:13px;padding-bottom:17px}}
+  </style>
+</head>
+<body>
+<header><div class="brand"><img src="BRAND_ICON" alt="">Inkwell</div><span>Mac M 系列　·　VERSION 测试版</span></header>
+<main>
+  <div class="spread">
+    <div class="copy">
+      <div class="version">中文小说与剧本工作台</div>
+      <h1>写完这一章，<br>接着写下一场。</h1>
+      <p class="lead">把人物、大纲和正文放在同一部作品里。你写下一段时，可以请 AI 润色上一段。改了哪一句，留下哪一句，都由你决定。</p>
+      <img src="HARBOR_ART" alt="" class="shore">
+    </div>
+    <section aria-label="切换工作台截图">
+      <input type="radio" name="view" id="novel" checked><input type="radio" name="view" id="script">
+      <input type="radio" name="view" id="import"><input type="radio" name="view" id="review"><input type="radio" name="view" id="focus">
+      <input type="radio" name="view" id="memory"><input type="radio" name="view" id="context">
+      <div class="views"><span>界面预览</span><label for="novel">写小说</label><label for="script">写剧本</label><label for="import">导入</label><label for="review">审阅</label><label for="focus">专注</label><label for="memory">记忆</label><label for="context">引用</label></div>
+      <figure class="novel"><img src="SAMPLE_SCREEN" alt="雾港来信第一章。左边是章节与人物，中间是正文，右边是可选的协作对话。"><figcaption><b>01</b>每个人物有独立小传。动笔前读过大纲，写到一半也能随手翻回前文。</figcaption></figure>
+      <figure class="script"><img src="SCRIPT_SCREEN" alt="三集剧本的工作台进度表"><figcaption><b>02</b>从立项、分集大纲到分场与审稿，按进度接着写。验收完一集，再更新前情。</figcaption></figure>
+      <figure class="import"><img src="IMPORT_SCREEN" alt="智能导入的片段类别、原文与目标文件"><figcaption><b>03</b>把正文、人物和创作笔记一起放进来。Agent 自动切片分类，你可以查看原文、调整归属再保存。</figcaption></figure>
+      <figure class="review"><img src="REVIEW_SCREEN" alt="按修改人查看前后两句的文字变化"><figcaption><b>04</b>分开看自己和 AI 的改动，逐条接受或拒绝。想找回早先的句子，可以打开版本历史。</figcaption></figure>
+      <figure class="focus"><img src="FOCUS_SCREEN" alt="深色模式下隐藏左右两栏的正文"><figcaption><b>05</b>按 ⇧⌘F 收起两边的工具，调好字号、字体和行距，安静地写一会儿。</figcaption></figure>
+      <figure class="memory"><img src="MEMORY_SCREEN" alt="作品记忆按问题检索旧章节"><figcaption><b>06</b>在本机找前文、查时间线、确认人物关系。轻量模式无需下载，标准模式可按意思查找相似段落。</figcaption></figure>
+      <figure class="context"><img src="CONTEXT_SCREEN" alt="发送前查看正文、必读资料和上下文"><figcaption><b>07</b>点「本次上下文」核对准备发送的原文，取消可选的引用。保存和查询本地资料不会自动使用 AI 额度。</figcaption></figure>
+    </section>
+  </div>
+  <section class="support">
+    <div><h2>从《雾港来信》开始试写</h2><p>点「试读示例」，跟着四步教程完成设置。离线写作无需登录。<br>想试试切片分类？保存《小镇回声》两集样稿，在应用里选择「智能导入」。</p></div>
+    <nav><a href="GUIDE_PDF" download="Inkwell-快速上手.pdf">保存一页入门指南　↓</a>
+      <a class="example" href="DEMO_TEXT" download="小镇回声-前两集.txt">下载两集示例剧本　↓</a></nav>
+  </section>
+</main>
+<footer>
+  <p>适用于搭载 Apple M 系列芯片、运行 macOS 14 或更高版本的 Mac。应用内可检查 GitHub 更新。测试版仅本地签名，尚未通过 Apple 公证，其他 Mac 可能无法打开。此离线介绍页不含安装程序。</p>
+  <p>AI 协作需要自己的账号或授权。主动提交的内容由所选服务处理，可能使用额度或另行计费。</p>
+</footer>
+</body>
+</html>

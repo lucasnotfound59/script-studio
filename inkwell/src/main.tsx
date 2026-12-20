@@ -1,0 +1,530 @@
+import { desktop, notifyWindow } from "./native.ts"
+import { Guide, NewNovel, Welcome, type StartAction } from "./Start.tsx"
+import { Tutorial, type Step } from "./Tutorial.tsx"
+import { ScriptImport, type ScriptDraft } from "./ScriptImport.tsx"
+import type { SourceText } from "../shared/script.ts"
+import { TransferDialog } from "./Transfer.tsx"
+import { openSearchPanel } from "@codemirror/search"
+import { undo, redo } from "@codemirror/commands"
+import { ReferenceLibrary } from "./ReferenceLibrary.tsx"
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react"
+import { createRoot } from "react-dom/client"
+import { X } from "lucide-react"
+import type { NewFile } from "../server/files.ts"
+import { title, type Mode, type Project, type Destination, type DocumentData, type StudioOptions } from "../shared/types.ts"
+import { Sidebar, Toolbar, Manuscript, Empty, Grip, type Dialog } from "./Workspace.tsx"
+import { CompareDialog, CreateDialog, HistoryDialog, NewStudio, ProjectMenu, ProviderDialog, download } from "./Dialogs.tsx"
+import { Chat } from "./Chat.tsx"
+import { StudioDialog } from "./StudioDialog.tsx"
+import { WritingRules, ReadingDesk } from "./WritingRules.tsx"
+import { initialType, fonts, Typography } from "./Typography.tsx"
+import { format, type Format } from "./editor.ts"
+import { ReviewDialog } from "./Review.tsx"
+import type { Gate } from "../shared/workbench.ts"
+import { Desk } from "./desk.ts"
+import { readPref, writePref } from "./storage.ts"
+import { api, errorText } from "./api.ts"
+import { docxText } from "./docx.ts"
+import { Icon, Modal } from "./ui.tsx"
+import "./style.css"
+import "./studio.css"
+import "./desktop.css"
+import { MemoryPanel } from "./MemoryPanel.tsx"
+import { KnowledgeSettings } from "./KnowledgeSettings.tsx"
+import { MemoryModeDialog } from "./MemoryModeDialog.tsx"
+import type { MemoryItem } from "../shared/memory.ts"
+import "./memory.css"
+
+const blankSubscribe = () => () => {}
+const zero = () => 0
+
+function App() {
+  const [book, setBook] = useState<Project>()
+  const [desk, setDesk] = useState<Desk>()
+  const [seeding, setSeeding] = useState<{ kind: NewFile["kind"]; name?: string }>()
+  const background = useRef(new Map<string, Desk>())
+  const [, updateBackground] = useState(0)
+  const working = Array.from(background.current.values()).some(d => d.running || d.applying)
+  const deskRef = useRef<Desk | undefined>(undefined)
+  useSyncExternalStore(desk?.subscribe ?? blankSubscribe, desk?.version ?? zero)
+  const [mode, setMode] = useState<Mode>("novel")
+  const [custom, setCustom] = useState<Destination>()
+  const providerTab: "codex" | "google" | "api" = custom ? ("route" in custom ? "google" : "api") : "codex"
+  const [step, setStep] = useState<Step>(() => readPref<Step>("tutorial", desktop && !readPref("didStart", false) ? 1 : 0))
+  const [dialog, setDialog] = useState<Dialog | undefined>(() => step > 1 ? "tutorial" : step === 1 ? "welcome" : undefined)
+  const [localOnly, setLocalOnly] = useState(() => readPref("offline", false))
+  const [availableVersion, setAvailableVersion] = useState("")
+  const loginCheck = useRef(0)
+  const [startIssue, setStartIssue] = useState("")
+  const returnHome = useRef(false)
+  const [notice, setNotice] = useState("")
+  const [loading, setLoading] = useState(true)
+  const switching = useRef(false)
+  const [changing, setChanging] = useState(false)
+  const [connected, setConnected] = useState(false)
+  const [imported, setImported] = useState<{ name: string; content: string }>()
+  const [importSeed, setImportSeed] = useState<{ sources: SourceText[]; reference?: Project }>()
+  const input = useRef<HTMLInputElement>(null)
+  const [focus, setFocus] = useState(false)
+  const [panes, setPanes] = useState({ left: true, right: true })
+  const [report, setReport] = useState("")
+  const [style, setStyle] = useState(() => ({ ...initialType, ...readPref("type", initialType) }))
+  const [sizes, setSizes] = useState(() => readPref("sizes", { left: 0, right: 0 }))
+  const [dark, setDark] = useState(() => readPref("dark", false))
+  const [width, setWidth] = useState(innerWidth)
+
+  const show = (name: Dialog) => {
+    if (name === "bring") setImportSeed(undefined)
+    if (name === "import") input.current?.click()
+    else if (name === "create" || name === "character") {
+      setSeeding(name === "character" ? { kind: "character" } : undefined)
+      setDialog("create")
+    } else setDialog(name)
+  }
+  const close = () => {
+    if (step > 1) setDialog("tutorial")
+    else if (returnHome.current) { returnHome.current = false; setDialog("welcome") }
+    else setDialog(undefined)
+  }
+  const tutorial = (num: Step) => {
+    writePref("tutorial", num)
+    setStep(num)
+    returnHome.current = false
+    if (num === 0) writePref("didStart", true)
+    setDialog(num > 1 ? "tutorial" : num === 1 ? "welcome" : undefined)
+  }
+  const finishStart = () => {
+    tutorial(step === 1 ? 2 : 0)
+    setStartIssue("")
+  }
+  const warn = (error: unknown) => setNotice(errorText(error))
+  const connect = async () => {
+    const id = ++loginCheck.current
+    try {
+      await api("account")
+      if (id !== loginCheck.current) return
+      setLocalOnly(false)
+      writePref("offline", false)
+      setConnected(true)
+    } catch (e) { if (id === loginCheck.current) { setConnected(false); throw e } }
+  }
+  const disconnect = async () => {
+    ++loginCheck.current
+    await api("disconnect")
+    setConnected(false)
+    setLocalOnly(true)
+    writePref("offline", true)
+  }
+  const configure = async (value?: Destination) => {
+    if (working || desk?.running || desk?.applying) throw new Error("请先等当前协作结束。")
+    if (!value && !connected) await connect()
+    if (desk && desk.custom !== value) await desk.provider(value)
+    setCustom(value)
+  }
+  const goOffline = async () => {
+    if (working || desk?.running || desk?.applying) throw new Error("请先等当前协作结束。")
+    await disconnect()
+    if (desk?.custom) await desk.provider()
+    setCustom(undefined)
+  }
+
+  async function load(project: Project, path?: string, viewMode?: Mode, thread?: string, insertPrompt?: string) {
+    const nextMode = viewMode || readPref<Mode>("mode-" + project.id, project.studio ? "script" : "novel")
+    const preferred = path || readPref("last-" + project.id, "")
+    // On a newly selected folder, list titles first. A parent folder may
+    // contain several books or unrelated Markdown documents.
+    const fallback = project.sample ? "正文/第一章 退潮以前.md" : project.studio ? "设定/项目配置.md" : undefined
+    const target = project.files.includes(preferred) ? preferred :
+      fallback && project.files.includes(fallback) ? fallback : undefined
+    let next: Desk | undefined
+    const params = { project: project.id, path: target, mode: nextMode }
+    const [file, gate] = target ? await Promise.all([api<DocumentData>("read", params), api<Gate>("gate", params)]) : []
+    const previous = deskRef.current
+    if (previous?.file.dirty || previous?.file.conflict || previous?.applying) {
+      throw new Error("当前文稿刚发生变化，请在保存后切换。")
+    }
+    const sameProject = project.id === book?.id
+    if (!sameProject) setCustom(undefined)
+    const backgroundKey = [project.id, nextMode, target].join("\0")
+    if (file && gate) {
+      const cached = background.current.get(backgroundKey)
+      if (cached) {
+        next = cached
+        next.book = project
+        next.updateGate(gate)
+        background.current.delete(backgroundKey)
+      } else next = new Desk(project, file, nextMode, gate, sameProject ? custom : undefined)
+      writePref("last-" + project.id, target)
+    }
+    if (previous?.running) {
+      const key = [previous.book.id, previous.mode, previous.path].join("\0")
+      background.current.set(key, previous)
+      const off = previous.subscribe(() => {
+        if (background.current.get(key) !== previous) { off(); return }
+        if (!previous.running && !previous.applying) {
+          off()
+          void previous.file.flush().then(ok => {
+            if (ok && background.current.get(key) === previous) {
+              previous.close()
+              background.current.delete(key)
+            }
+            setNotice(title(previous.path) + (ok ? " 的协作回复已就绪。" : " 有未保存的改动，请打开检查。"))
+            updateBackground(n => n + 1)
+          })
+        }
+      })
+    } else previous?.close()
+    if (next && (thread || insertPrompt)) {
+      const targetDesk = next
+      const apply = () => {
+        if (thread) targetDesk.switchChat(thread)
+        if (insertPrompt) {
+          if (targetDesk.session.draft) targetDesk.newChat(targetDesk.gate.stage, "")
+          targetDesk.setDraft(insertPrompt)
+        }
+      }
+      if (targetDesk.ready) apply()
+      else {
+        const off = targetDesk.subscribe(() => { if (targetDesk.ready) { off(); apply() } })
+      }
+    }
+    deskRef.current = next
+    setDesk(next); setBook(project); setMode(nextMode)
+    writePref("mode-" + project.id, nextMode)
+    document.title = (target ? title(target) + " · " : "") + project.name + " · Inkwell"
+    notifyWindow("title", document.title)
+  }
+  const switchingTask = async (work: () => Promise<void>, parallel = false) => {
+    if (switching.current) throw new Error("请等待上一次切换完成。")
+    switching.current = true
+    setChanging(true)
+    try {
+      const current = deskRef.current
+      if (current?.applying || (!parallel && (current?.running || working))) throw new Error("切换作品或执行工作流前，请等当前协作请求结束。")
+      if (current && !await current.file.flush()) throw new Error("请先解决当前文稿的保存问题。")
+      await work()
+    } finally { switching.current = false; setChanging(false) }
+  }
+  const jump = (path: string, id?: string, prompt?: string) => {
+    close()
+    if (!book) return
+    if (desk?.path === path) {
+      if (id) desk.switchChat(id)
+      if (prompt) {
+        if (desk.session.draft) desk.newChat(desk.gate.stage, "")
+        desk.setDraft(prompt)
+      }
+    } else void switchingTask(() => load(book, path, mode, id, prompt), true).catch(warn)
+    setPanes(p => ({ ...p, right: true }))
+  }
+  const open = async () => {
+    await switchingTask(async () => {
+      const project = await api<Project | null>("folder")
+      if (project) { await load(project); finishStart() }
+    })
+  }
+  const createBook = async (kind: "new-novel" | "new-studio", options: StudioOptions | { name: string; idea: string }) => {
+    let created = false
+    await switchingTask(async () => {
+      const project = await api<Project | null>(kind, options)
+      if (!project) return
+      await load(project, project.studio ? "设定/项目配置.md" : "资料/故事大纲.md", project.studio ? "script" : "novel")
+      finishStart()
+      setNotice(project.studio ? "新项目已创建。点「工作台进度」开始立项。" : "先写下故事大纲。准备好后，点左边的第一章。")
+      created = true
+    })
+    return created
+  }
+  const createStudio = (options: StudioOptions) => createBook("new-studio", options)
+  const installScript = async (plan: ScriptDraft, token: string) => {
+    let created = false
+    await switchingTask(async () => {
+      const result = await api<{ project: Project; warning: string; openPath: string; reference?: boolean } | null>("script-install", { plan, token })
+      if (!result) return
+      if (result.reference) {
+        if (book?.id !== result.project.id) throw new Error("请重新打开导入资料的作品。")
+        setBook(result.project)
+        if (desk) { desk.book = result.project; await desk.checkGate() }
+        setDialog(undefined)
+        setNotice(result.warning || "已按类别存入参考资料库，正文未变动。")
+        created = true
+        return
+      }
+      await load(result.project, result.openPath, result.project.studio ? "script" : "novel")
+      setFocus(false); setPanes({ left: true, right: true })
+      finishStart()
+      setNotice(result.warning || (result.project.studio ? "剧本已导入。先看清单，再点「工作台进度」核对各步骤。" : "小说已导入。点左侧章节，在动笔前核对必读资料。"))
+      created = true
+    })
+    return created
+  }
+  const start = (name: StartAction) => {
+    setStartIssue("")
+    if (name === "teach") { tutorial(1); return }
+    if (name === "skip") { tutorial(0); return }
+    if (name === "continue") { finishStart(); return }
+    if (name === "open") { void open().catch(e => setStartIssue(errorText(e))); return }
+    if (name === "sample") {
+      void switchingTask(async () => {
+        const demo = await api<Project>("sample")
+        await load(demo, "正文/第一章 退潮以前.md", "novel")
+        finishStart()
+      }).catch(e => setStartIssue(errorText(e)))
+      return
+    }
+    returnHome.current = true
+    show(name)
+  }
+  const create = async (spec: NewFile) => switchingTask(async () => {
+    const result = await api<{ project: Project; path: string }>("create", { project: book!.id, ...spec })
+    await load(result.project, result.path, mode)
+  })
+  const refresh = async () => {
+    const project = await api<Project>("list", { project: book!.id })
+    setBook(project)
+    if (desk) desk.book = project
+    else await load(project)
+    setNotice("文件列表已刷新。")
+  }
+  const changeMode = (value: Mode) => {
+    if (value === mode || !book) return
+    void switchingTask(() => load(book, desk?.path, value)).catch(warn)
+  }
+  const styleCheck = async () => {
+    if (!desk || !await desk.file.flush()) throw new Error("请先保存文稿。")
+    const result = await api<{ report: string }>("style", desk.file.ref)
+    setReport(result.report)
+    show("report")
+  }
+  useEffect(() => {
+    void api<Project>("initial").then(project => {
+      setBook(project)
+      return load(project)
+    }).catch(e => {
+      if (desktop || step) { tutorial(1); setStartIssue("上次的文件夹暂时无法打开。请选择其他作品。") }
+      else warn(e)
+    }).finally(() => setLoading(false))
+    if (!localOnly) void connect().catch(e => {
+      if (!desktop) warn(e)
+      else setConnected(false)
+    })
+    const resize = () => setWidth(innerWidth)
+    window.addEventListener("resize", resize)
+    return () => {
+      window.removeEventListener("resize", resize)
+      deskRef.current?.close()
+      for (const parked of background.current.values()) parked.close()
+    }
+  }, [])
+  useEffect(() => {
+    if (!notice && !desk?.notice) return
+    const timer = window.setTimeout(() => { setNotice(""); if (desk?.notice) desk.alert("") }, 6200)
+    return () => clearTimeout(timer)
+  }, [notice, desk, desk?.notice])
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? "dark" : "light"
+    writePref("dark", dark)
+    notifyWindow("theme", dark ? "dark" : "light")
+  }, [dark])
+  useEffect(() => writePref("type", style), [style])
+  useEffect(() => writePref("sizes", sizes), [sizes])
+
+  const toggleFocus = useCallback(() => {
+    setFocus(value => !value)
+    deskRef.current?.view.focus()
+  }, [])
+  useEffect(() => {
+    const keys = (e: KeyboardEvent) => {
+      if (e.isComposing || dialog) return
+      if (e.key === "Escape" && focus) { e.preventDefault(); setFocus(false) }
+      if (e.metaKey || e.ctrlKey) {
+        if (e.shiftKey && e.key.toLowerCase() === "f") { e.preventDefault(); toggleFocus() }
+        if (e.key.toLowerCase() === "s") { e.preventDefault(); void deskRef.current?.file.flush() }
+      }
+    }
+    window.addEventListener("keydown", keys)
+    return () => window.removeEventListener("keydown", keys)
+  }, [dialog, focus, toggleFocus])
+
+  useEffect(() => {
+    if (!desktop) return
+    window.inkwellWindow = {
+      updateNotice: setAvailableVersion,
+      async prepareClose() {
+        if (switching.current || document.querySelector("dialog[open] [role=status]")) return "working"
+        const all = [deskRef.current, ...background.current.values()].filter((d): d is Desk => !!d)
+        if (all.some(d => d.view.compositionStarted)) return "composition"
+        if (all.some(d => d.applying)) return "working"
+        try {
+          if ((await Promise.all(all.map(d => d.flushForClose()))).includes(false)) return "unsaved"
+        } catch (error) { warn(error); return "unsaved" }
+        return all.some(d => d.running) ? "busy" : "saved"
+      },
+      command(name) {
+        const current = deskRef.current
+        if (name === "reconnected") {
+          setNotice("已重新连接本地服务。")
+          if (current) void current.file.flush().catch(warn)
+          if (!localOnly) void connect().catch(warn)
+          return
+        }
+        if (name === "undo" || name === "redo") {
+          if (document.activeElement?.matches("input,textarea")) document.execCommand(name)
+          else if (current && !current.readOnly && !dialog) {
+            if (name === "undo") undo(current.view)
+            else redo(current.view)
+            current.view.focus()
+          }
+          return
+        }
+        if (loading || switching.current) return
+        if (dialog && dialog !== "welcome") return
+        if (name === "tutorial") { tutorial(1); return }
+        if (dialog === "welcome" && (name === "novel" || name === "studio" || name === "guide" || name === "bring")) { start(name); return }
+        if (name === "folder") { void open().catch(warn); return }
+        if (name === "settings") { show("config"); return }
+        if (name === "theme") { setDark(d => !d); return }
+        if (name === "welcome" || name === "guide" || name === "novel" || name === "studio" || name === "bring") { show(name); return }
+        if (!book) { show("welcome"); return }
+        if (name === "rules" || name === "transfer" || name === "create" || name === "library") { show(name); return }
+        if (name === "docx") { show("import"); return }
+        if (!current || dialog) return
+        if (name === "save") void current.file.flush().catch(warn)
+        if (name === "export") download(current)
+        if (name === "focus") toggleFocus()
+        if (name === "find") openSearchPanel(current.view)
+        if (name === "type" || name === "history" || name === "review") show(name)
+      }
+    }
+    return () => { delete window.inkwellWindow }
+  })
+  useEffect(() => { if (!loading) notifyWindow("ready", localOnly ? "offline" : "online") }, [loading])
+  useEffect(() => { notifyWindow("networkMode", localOnly ? "offline" : "online") }, [localOnly])
+
+  useEffect(()=>{
+    if(!desk)return
+    let alive=true,timer=0
+    const check=async()=>{
+      if(!document.hidden||!desk.stats||desk.stats.queued>0)await desk.memoryStatus()
+      if(alive)timer=window.setTimeout(()=>void check(),desk.stats?.queued||desk.stats?.running?1600:3200)
+    }
+    void check()
+    return ()=>{alive=false;window.clearTimeout(timer)}
+  },[desk])
+
+  async function revealSource(item:MemoryItem){
+    if(!book||!item.path)return
+    close()
+    if(desk?.path!==item.path)await switchingTask(()=>load(book,item.path,mode),true)
+    const current=deskRef.current
+    if(!current||current.path!==item.path)return
+    const size=current.view.state.doc.length
+    const anchor=Math.max(0,Math.min(item.from,size)),head=Math.max(anchor,Math.min(item.to,size))
+    if(item.version&&item.status==="失效")current.alert("来源版本已变化，请在新版原文中核对。")
+    else if(item.kind==="原文"&&current.file.text.slice(anchor,head)!==item.text){
+      current.alert("原文已改变，请刷新后再定位。");return
+    }
+    current.view.dispatch({selection:{anchor,head:head-anchor>6000?anchor:head},scrollIntoView:true})
+    current.view.focus()
+  }
+  const showLeft = !focus && panes.left && !!book
+  const showRight = !focus && panes.right && !!desk
+  const leftSize = showLeft ? Math.round(Math.min(Math.max(192, sizes.left || width * .19), 365, width * .29)) : 0
+  const rightSize = showRight ? Math.round(Math.min(Math.max(278, sizes.right || width * .255), 550, width - leftSize - 395)) : 0
+  const css = {
+    "--left": leftSize + "px", "--right": Math.max(0, rightSize) + "px",
+    "--body-size": style.size + "px", "--body-leading": style.height, "--body-font": fonts[style.font]?.face ?? "var(--song)",
+    "--tracking": style.tracking + "em", "--measure": style.width + "em", "--weight": style.weight,
+    "--para-gap": style.gap, "--body-align": style.align, "--indent": mode === "novel" && style.indent ? "2em" : "0"
+  } as CSSProperties
+  return <div className={"workbench" + (focus ? " focused" : "")} style={css}>
+    {book && <div className="left-pane" hidden={!showLeft}>
+      <Sidebar book={book} mode={mode} desk={desk} availableVersion={availableVersion} select={path => jump(path)} changeMode={changeMode} show={show} dark={dark} toggleTheme={() => setDark(!dark)}
+        folder={() => void open().catch(warn)} refresh={() => void refresh().catch(warn)} />
+    </div>}
+    {showLeft && <Grip side="left" resize={left => setSizes({ ...sizes, left })} />}
+    <main>
+      <Toolbar desk={desk} show={show} focus={focus} toggleFocus={toggleFocus}
+        left={() => setPanes({ ...panes, left: !panes.left })} right={() => setPanes({ ...panes, right: !panes.right })}
+        settings={() => show("config")} openMemoryMode={() => show("memoryMode")} />
+      {desk ? <Manuscript desk={desk} show={show} styleCheck={() => void styleCheck().catch(warn)} /> :
+        loading ? <div className="empty">正在打开 Inkwell…</div> : book ? <Empty show={show} files={book.files.length} /> :
+          <div className="empty"><h2>Inkwell</h2><button className="primary" onClick={() => void open().catch(warn)}>打开项目文件夹</button></div>}
+    </main>
+    {showRight && <Grip side="right" resize={right => setSizes({ ...sizes, right })} />}
+    {desk && <div className="right-pane" hidden={!showRight}>
+      <Chat key={desk.key} desk={desk} settings={()=>show("knowledge")} changing={changing} reading={() => show(desk.book.studio && !desk.gate.open ? "queue" : "read")}
+        jump={jump} background={Array.from(background.current.values())}
+        config={() => show("config")} rules={() => show("rules")}
+        connected={connected} connect={() => void connect().catch(warn)} />
+    </div>}
+    <input hidden ref={input} type="file" accept=".docx" onChange={e => {
+      const file = e.target.files?.[0]
+      e.target.value = ""
+      if (file) void docxText(file).then(content => {
+        setImported({ name: file.name.replace(/\.docx$/i, ""), content })
+        setDialog("import")
+      }).catch(warn)
+    }} />
+    {(notice || desk?.notice) && <div className="toast" role="status">{notice || desk?.notice}
+      <Icon label="关闭提示" onClick={() => { setNotice(""); desk?.alert("") }}><X /></Icon></div>}
+    {dialog === "welcome" && <Welcome book={book} connected={connected} availableVersion={availableVersion} guided={step === 1} choose={start} issue={startIssue} busy={changing || loading} />}
+    {dialog === "tutorial" && book && !loading && <Tutorial book={book} step={step} style={style} change={setStyle} dark={dark} theme={setDark}
+      memoryMode={desk?.stats?.settings.mode ?? "light"} openMemoryMode={() => show("memoryMode")}
+      connected={connected} custom={custom} settings={() => show("config")} rules={() => show("rules")} localOnly={localOnly}
+      useCodex={() => configure()} offline={goOffline} previous={() => tutorial(step === 4 ? 3 : step === 3 ? 2 : 1)}
+      skip={() => tutorial(0)} next={() => {
+        if (step < 4) { tutorial(step === 2 ? 3 : 4); return }
+        tutorial(0)
+        if (book.studio) show("queue")
+        else if (desk && !desk.gate.open) show("read")
+        else if (!book.files.length) { setSeeding({ kind: "material", name: "故事大纲" }); setDialog("create") }
+      }} />}
+    {dialog === "guide" && <Guide close={close} connected={connected} action={choice => {
+      if (choice === "welcome") returnHome.current = false
+      show(!book && choice === "transfer" ? "welcome" : choice)
+    }} />}
+    {dialog === "novel" && <NewNovel create={(name, idea) => createBook("new-novel", { name, idea })} close={close} />}
+    {dialog === "transfer" && book && <TransferDialog book={book} desk={desk} busy={working || !!desk?.running || !!desk?.applying} close={close} />}
+    {dialog==="memory"&&book&&<MemoryPanel book={book} desk={desk} connected={connected} close={close} settings={()=>show("knowledge")} open={m=>void revealSource(m).catch(warn)}/>}
+    {dialog==="knowledge"&&book&&<KnowledgeSettings book={book} desk={desk} connected={connected} close={close} memory={()=>show("memory")} openMode={()=>show("memoryMode")}/>} 
+    {dialog==="memoryMode"&&book&&<MemoryModeDialog book={book} desk={desk} close={close}/>} 
+    {dialog === "config" && <ProviderDialog initialTab={providerTab} knowledge={book?()=>show("knowledge"):undefined} close={close} custom={custom} connected={connected} busy={!!desk?.running || !!desk?.applying || working} writing={() => show("rules")}
+      connect={connect} disconnect={disconnect} configure={configure} />}
+    {(dialog === "create" || dialog === "import") && book &&
+      <CreateDialog initial={seeding} close={close} book={book} mode={mode} imported={dialog === "import" ? imported : undefined} submit={create}
+        smart={imported ? () => { setImportSeed({ sources: [{ name: imported.name + ".docx", text: imported.content }] }); setDialog("bring") } : undefined} />}
+    {dialog === "library" && book && <ReferenceLibrary book={book} close={close} open={path => jump(path)}
+      classify={sources => { setImportSeed({ sources, reference: book }); setDialog("bring") }} updated={project => {
+      setBook(project)
+      if (desk) { desk.book = project; void desk.checkGate() }
+    }} />}
+    {dialog === "studio" && <NewStudio close={close} create={createStudio} />}
+    {dialog === "bring" && <ScriptImport seed={importSeed?.sources} reference={importSeed?.reference} custom={custom} connected={connected} blocked={working || !!desk?.running || !!desk?.applying}
+      connect={connect} disconnect={disconnect} close={close} install={installScript} />}
+    {dialog === "history" && desk && <HistoryDialog close={close} desk={desk} />}
+    {(dialog === "compare" || dialog === "draft") && desk && <CompareDialog close={close} desk={desk} draft={dialog === "draft"} />}
+    {dialog === "project" && <ProjectMenu book={book} close={close} novel={() => show("novel")} transfer={() => show("transfer")} open={() => void open().catch(warn)} studio={() => show("studio")} bring={() => show("bring")} />}
+    {dialog === "queue" && book && <StudioDialog book={book} desk={desk} close={close} backgroundBusy={working}
+      select={(path, prompt) => jump(path, undefined, prompt)}
+      changed={async (project, focus) => {
+        await load(project, focus || desk?.path, "script")
+      }} create={(kind, name) => { setSeeding({ kind, name }); setDialog("create") }} />}
+    {dialog === "rules" && book && <WritingRules book={book} mode={mode} close={close} saved={async () => {
+      if (desk) await desk.checkGate()
+    }} />}
+    {dialog === "read" && desk && <ReadingDesk desk={desk} close={close} setup={() => show("rules")} open={path => jump(path)}
+      create={name => create({ kind: "material", name })} />}
+    {dialog === "review" && desk && <ReviewDialog desk={desk} close={close} />}
+    {dialog === "report" && <Modal title="剧本文风检查" close={close}><div className="reading">{report}</div></Modal>}
+    {dialog === "tools" && desk && <Modal title="正文格式" close={close}>
+      <div className="format-more">{Object.entries({ bold: "加粗 ⌘B", italic: "斜体 ⌘I", underline: "下划线 ⌘U", strike: "删除线", highlight: "高亮", quote: "引用段落", unordered: "项目列表", ordered: "编号列表", rule: "分隔线", clear: "清除整段格式" }).map(([id, label]) =>
+        <button key={id} onClick={() => { close(); format(desk.view, id as Format) }}>{label}</button>)}</div>
+      <p className="hint">这些操作会改变 Markdown。下划线和高亮使用内嵌标记。字号、字体等阅读偏好在 Aa 中调整。</p>
+    </Modal>}
+    {dialog === "type" && <Typography value={style} change={setStyle} close={close} />}
+  </div>
+}
+
+createRoot(document.getElementById("root")!).render(<App />)

@@ -1,0 +1,50 @@
+dialog:has(.script-in) { width: min(888px,94vw); max-height: 94vh; }
+dialog:has(.script-in) .dialog-head { margin-bottom: 12px; }
+.import-inputs.novel, .import-inputs.reference { grid-template-columns: 1fr; }
+.import-destination, .slice-tabs { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--label); }
+.import-destination select, .slice-filter select { border: none; background: var(--aside); color: var(--accent-ink); padding: 6px; border-radius: 6px; }
+.import-stats > span { font-size: 13px; color: var(--muted); }
+.import-extra { margin: 10px 0; gap: 8px; flex-wrap: wrap; }
+.slice-tabs { margin-top: 11px; gap: 5px; }
+.slice-tabs button { font-weight: 500; padding: 6px 12px; font-size: 13px; }
+.slice-tabs button[aria-pressed=true] { background: var(--active); color: var(--accent-ink); }
+.script-in .slice-grid { height: clamp(300px,38vh,480px); grid-template-columns: minmax(210px,31%) minmax(0,1fr); margin-top: 8px; }
+.slice-left, .slice-text { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.slice-left { background: var(--rail); }
+.slice-left nav { flex: 1; border-top: 1px solid var(--line); }
+.slice-left nav button { padding: 9px 12px; text-align: left; border-radius: 6px; }
+.slice-left nav strong, .slice-origin span, .slice-dest button span { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.slice-left nav strong { font-size: 13px; font-weight: 500; }
+.slice-left nav small { display: flex; align-items: center; gap: 5px; font-size: 12px; margin-top: 4px; color: var(--label); }
+.slice-left nav .selected strong { color: var(--accent-ink); font-weight: 610; }
+.slice-filter, .slice-origin, .slice-dest, .slice-care { display: flex; align-items: center; gap: 9px; padding-inline: 15px; }
+.slice-filter, .slice-origin { height: 44px; min-height: 44px; font-size: 12px; }
+.slice-filter { color: var(--accent-ink); border-right: 1px solid var(--line); }
+.slice-filter select { background: transparent; width: 100%; }
+.slice-origin { justify-content: space-between; border-bottom: 1px solid var(--line); color: var(--label); }
+.slice-origin small, .slice-origin button { flex-shrink: 0; }
+.script-in .slice-text pre { font: 16px/1.92 var(--song); background: var(--field); flex: 1; min-height: 60px; padding: 14px 19px; }
+.slice-care { font-size: 12px; padding-block: 5px; color: var(--amber); background: var(--caution); }
+.slice-care svg, .slice-left small svg { width: 14px; height: 14px; color: var(--amber); flex-shrink: 0; }
+.slice-fields { padding: 10px 15px 3px; display: flex; gap: 12px; align-items: center; border-top: 1px solid var(--line); }
+.slice-fields .field { gap: 4px; margin: 0; min-width: 0; font-size: 12px; }
+.slice-fields .field:nth-child(2) { flex: 1; }
+.slice-fields .field :is(input,select) { min-width: 0; font-size: 13px; padding: 6px 9px; }
+.slice-fields .slice-number { width: 77px; }
+.slice-dest { padding-block: 3px 8px; font-size: 12px; }
+.slice-dest .check { flex-shrink: 0; }
+.slice-dest button { min-width: 0; }
+.slice-dest svg { flex-shrink: 0; }
+.script-in:has(.slice-tabs) .buttons { margin-top: 8px; padding-top: 10px; }
+.import-readonly { display:flex; align-items:flex-start; gap:8px; margin:10px 0 14px; padding:9px 11px; border:1px solid var(--line); border-radius:8px; background:var(--wash); color:var(--accent-ink); font-size:12px; line-height:1.7; }
+.import-readonly svg { width:16px; height:16px; flex:none; margin-top:2px; }
+.import-readonly strong { font-weight:600; }
+@media (max-height:800px) {
+  .script-in .tour-nav { padding-block: 6px; }
+  .script-in .import-stats { margin-top: 8px; }
+  .script-in .import-inputs .field { margin: 5px 0; gap: 4px; }
+  .script-in:has(.slice-tabs) .buttons { position: sticky; bottom: -1px; background: var(--paper); z-index: 1; }
+}
+.slice-adjust { gap: 6px; padding: 4px 11px; flex-wrap: wrap; }
+.script-in .slice-text textarea { flex: 1; min-height: 60px; resize: none; background: var(--field); border: 1px solid var(--accent); padding: 14px 19px; font: 16px/1.92 var(--song); }
+.script-in .slice-text textarea:focus { outline: none; }
