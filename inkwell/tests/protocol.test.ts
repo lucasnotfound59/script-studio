@@ -1,7 +1,8 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { codexEnv, refusal } from "../server/codex.ts"
-import { endpoint } from "../server/custom.ts"
+import { Readable } from "node:stream"
+import { endpoint, readUpstreamError } from "../server/custom.ts"
 import { StreamPreview, parseAnswer, bodySchema } from "../server/protocol.ts"
 import type { StreamEvent } from "../shared/types.ts"
 
@@ -34,9 +35,37 @@ test("no incomplete JSON writes, Unicode streaming and advice-only policy", () =
 
 test("custom provider accepts explicit Chat Completions URLs and refuses unsafe configuration", () => {
   assert.equal(endpoint("https://example.org/v1/").pathname, "/v1/chat/completions")
+  assert.equal(endpoint("https://api.deepseek.com").pathname, "/chat/completions")
+  assert.equal(endpoint("https://api.deepseek.com/").pathname, "/chat/completions")
   assert.equal(endpoint("http://127.0.0.1:7001/chat/completions").pathname, "/chat/completions")
   assert.throws(() => endpoint("http://example.org/v1"))
   assert.throws(() => endpoint("https://example.org/v1?key=x"))
   assert.throws(() => endpoint("https://user@example.org/v1"))
   assert.throws(() => endpoint("file:///"))
+})
+
+test("upstream error reader extracts, truncates and sanitizes HTTP error JSON up to 512 bytes", async () => {
+  const mk = (text: string) => {
+    const stream = Readable.from([Buffer.from(text, "utf8")])
+    return stream
+  }
+  const msg401 = await readUpstreamError(mk(JSON.stringify({ error: { message: "Invalid key sk-secret1234567890 for model" } })), 401, "sk-secret1234567890")
+  assert.match(msg401, /HTTP 401/)
+  assert.match(msg401, /Invalid key/)
+  assert.doesNotMatch(msg401, /sk-secret1234567890/)
+  assert.match(msg401, /\[已隐藏\]/)
+
+  const msgTop = await readUpstreamError(mk(JSON.stringify({ message: "quota exceeded" })), 429)
+  assert.match(msgTop, /HTTP 429：quota exceeded/)
+
+  const html = await readUpstreamError(mk("<html><body>502 Bad Gateway</body></html>"), 502)
+  assert.equal(html, "自定义 API 返回 HTTP 502，请检查地址、模型及授权。")
+
+  const long = await readUpstreamError(mk("x".repeat(2000)), 500)
+  assert.match(long, /HTTP 500：x+…/)
+  assert.ok(long.length < 260)
+
+  const customSecret = await readUpstreamError(mk(JSON.stringify({ error: "bad token my-private-tok-99" })), 403, "my-private-tok-99")
+  assert.doesNotMatch(customSecret, /my-private-tok-99/)
+  assert.match(customSecret, /\[已隐藏\]/)
 })

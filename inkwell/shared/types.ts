@@ -3,7 +3,7 @@ export type Policy = "suggest" | "direct" | "advice"
 export type GoogleRoute = "antigravity" | "gemini-app" | "antigravity-app"
 export type Provider = "codex" | "custom" | GoogleRoute
 export type Destination = CustomConfig | { route: GoogleRoute; model: string }
-export type Transfer = { type: "handoff"; id: string; label: string; prompt: string; version: string }
+export type Transfer = { type: "handoff"; id: string; label: string; prompt: string; version: string; expiresAt?: number }
 export type GoogleStatus = { gemini: boolean; antigravity: boolean; cli: boolean; version: string; models: string[]; bundled: boolean; message: string }
 export interface StudioOptions {
   name: string
@@ -85,19 +85,49 @@ export interface Review extends RawEdit, Selection {
   paragraphTo: number
   note?: string
 }
+export type AuditableContextPart = import("./memory.ts").ContextPart & { excludeReason?: string }
+export interface ContextSummaryPart {
+  id: string
+  label: string
+  name: string
+  path?: string
+  tokens: number
+  chars: number
+  required: boolean
+  reason: string
+  excluded?: boolean
+  excludeReason?: string
+}
+export interface ContextSummary {
+  stamp: string
+  tokens: number
+  budget: number
+  chars: number
+  maxChars: number
+  viewpoint: import("./memory.ts").Viewpoint
+  task: import("./memory.ts").RetrievalTask
+  elapsed: number
+  requests: number
+  warnings: string[]
+  parts: ContextSummaryPart[]
+  savedAt: number
+}
 export interface ChatEntry {
   feedback?: { rating: "up" | "down"; tags: string[]; note: string; savedAt: number }
   sources?: {path:string;hash:string}[]
   contextWarnings?:string[]
+  contextSummary?: ContextSummary
   memoryProfile?:string
   memoryRevision?:string
   continuity?:string
   stale?:boolean
+  stampError?: boolean
   currentHash?:string
   id: string
   prompt: string
   policy: Policy
   reply: string
+  provider?: string
   model?: string
   refs: string[]
   reviews: Review[]

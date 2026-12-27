@@ -1,6 +1,8 @@
 import type { DesktopBridge } from "./desktop.ts"
+import { desktopMode } from "./desktop.ts"
 import pkg from "../package.json" with { type: "json" }
 import { handoffAction } from "./handoff.ts"
+import { testCustom } from "./custom.ts"
 import { googleStatus } from "./google.ts"
 import { extractLocal } from "./extract.ts"
 import { readBatch } from "./script-reading.ts"
@@ -20,6 +22,8 @@ import { styleReport, planEpisodes, workflow } from "./studio.ts"
 import { acknowledge, allowWrite, injection, saveSettings, settings, writingGate } from "./rules.ts"
 import { revisions, revision, saveWithTrace, workflowRevision } from "./revisions.ts"
 import { exportFeedback, saveFeedback } from "./feedback.ts"
+import { PluginHost } from "./plugins/host.ts"
+import { MAX_PLUGIN_ARCHIVE_BYTES, PLUGIN_API_VERSION, pluginHostEventSchema, type PluginHostEvent } from "../shared/plugins.ts"
 import type { Flow, DocumentChange } from "../shared/workbench.ts"
 import { maxChars } from "../shared/types.ts"
 
@@ -78,11 +82,24 @@ function safeMessage(error: unknown) {
   return "本地操作失败。请检查文件和本地服务，稍后再试。"
 }
 
+async function readBinary(req: IncomingMessage, maxBytes: number, message: string) {
+  const parts: Buffer[] = []
+  let size = 0
+  for await (const bytes of req) {
+    size += bytes.length
+    if (size > maxBytes) throw new Problem(message, 413)
+    parts.push(bytes)
+  }
+  return Buffer.concat(parts)
+}
+
 export function makeServer(storage: string, desktop?: DesktopBridge) {
   const library = new Library(storage)
   const codex = new Codex(storage)
   const memory = new MemoryHub(storage)
   const analysis = new AnalysisQueue(memory,codex)
+  const plugins = new PluginHost(storage, library, { jitless: desktopMode || process.execArgv.includes("--jitless") })
+  plugins.boot()
   function activate(project: ReturnType<Library["open"]>, initial=false) {
     const opened=library.get(project.id)
     analysis.switching(opened)
@@ -108,7 +125,7 @@ export function makeServer(storage: string, desktop?: DesktopBridge) {
     res.setHeader("Referrer-Policy", "no-referrer")
     res.setHeader("Cross-Origin-Resource-Policy", "same-origin")
     res.setHeader("Content-Security-Policy",
-      "default-src 'self'; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'")
+      `default-src 'self'; connect-src 'self'; script-src 'self' 'nonce-${plugins.scriptNonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'self' about:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'`)
     const controller = new AbortController()
     res.on("close", () => { if (!res.writableEnded) controller.abort() })
     const emit: Emit = event => {
@@ -134,14 +151,27 @@ export function makeServer(storage: string, desktop?: DesktopBridge) {
       const extract = /^\/api\/extract\/(pdf|doc|rtf|odt|html|htm)$/.exec(route)
       if (extract && req.method === "POST" && req.headers.origin === "http://" + host &&
           req.headers["x-inkwell"] === "local" && req.headers["content-type"] === "application/octet-stream") {
-        const parts: Buffer[] = []
-        let size = 0
-        for await (const bytes of req) {
-          size += bytes.length
-          if (size > 32_000_000) throw new Problem("单个文件不能超过 32 MB。", 413)
-          parts.push(bytes)
+        const bytes = await readBinary(req, 32_000_000, "单个文件不能超过 32 MB。")
+        return json(res, { text: await extractLocal(bytes, extract[1]) })
+      }
+      if ((route === "/api/plugins/inspect-archive" || route === "/api/plugins/install-archive") &&
+          req.method === "POST" && req.headers.origin === "http://" + host &&
+          req.headers["x-inkwell"] === "local" && req.headers["content-type"] === "application/octet-stream") {
+        const bytes = await readBinary(req, MAX_PLUGIN_ARCHIVE_BYTES, "插件压缩包不能超过 32 MB。")
+        if (route === "/api/plugins/inspect-archive") {
+          return json(res, plugins.inspectArchive(bytes))
         }
-        return json(res, { text: await extractLocal(Buffer.concat(parts), extract[1]) })
+        const confirmed = req.headers["x-inkwell-plugin-confirm"] === "confirmed"
+        const rawPerms = req.headers["x-inkwell-plugin-permissions"]
+        if (typeof rawPerms !== "string") {
+          throw new Problem("缺少插件权限确认信息。", 400)
+        }
+        const approvedPermissions = rawPerms.trim()
+          ? rawPerms.split(",").map(s => s.trim()).filter(Boolean)
+          : []
+        const rawToken = req.headers["x-inkwell-plugin-token"]
+        const expectedToken = typeof rawToken === "string" && rawToken.trim() ? rawToken.trim() : undefined
+        return json(res, { plugin: await plugins.installArchive(bytes, { confirmed, approvedPermissions, expectedToken }) })
       }
       if (req.method !== "POST" || req.headers.origin !== "http://" + host ||
           req.headers["x-inkwell"] !== "local" || req.headers["content-type"] !== "application/json") {
@@ -166,6 +196,14 @@ export function makeServer(storage: string, desktop?: DesktopBridge) {
       res.once("close", () => { requests-- })
       if (route === "/api/initial") return json(res, activate(library.initial(),true))
       if (route === "/api/google") return json(res, await googleStatus(data.desktop === true))
+      if (route === "/api/custom-test") {
+        const config = z.strictObject({
+          base: z.string().max(1000),
+          model: z.string().trim().min(1).max(200),
+          key: z.string().max(8192)
+        }).parse(data)
+        return json(res, await testCustom(config, controller.signal))
+      }
       if (route === "/api/account") return json(res, await codex.check())
       if (route === "/api/disconnect") {
         analysis.disconnect()
@@ -217,11 +255,50 @@ export function makeServer(storage: string, desktop?: DesktopBridge) {
         if (options.episodes) await planEpisodes(created)
         return json(res, activate(library.open(created)))
       }
+      if (route === "/api/plugins/list") {
+        return json(res, { apiVersion: PLUGIN_API_VERSION, plugins: plugins.list() })
+      }
+      if (route === "/api/plugins/toggle") {
+        const args = z.strictObject({ id: z.string().min(1).max(64), enabled: z.boolean() }).parse(data)
+        return json(res, { plugin: await plugins.toggle(args.id, args.enabled) })
+      }
+      if (route === "/api/plugins/grant") {
+        const args = z.strictObject({
+          id: z.string().min(1).max(64),
+          projectId: z.string().min(1).max(128),
+          read: z.boolean(),
+          subscribe: z.boolean()
+        }).parse(data)
+        return json(res, { plugin: plugins.grant(args.id, args.projectId, args.read, args.subscribe) })
+      }
+      if (route === "/api/plugins/uninstall") {
+        const args = z.strictObject({ id: z.string().min(1).max(64), removeData: z.boolean() }).parse(data)
+        await plugins.uninstall(args.id, args.removeData)
+        return json(res, { ok: true })
+      }
+      if (route === "/api/plugins/ui-bundle") {
+        const args = z.strictObject({ id: z.string().min(1).max(64) }).parse(data)
+        return json(res, plugins.buildUiBundle(args.id))
+      }
+      if (route === "/api/plugins/rpc") {
+        const args = z.strictObject({
+          id: z.string().min(1).max(64),
+          method: z.string().min(1).max(120),
+          params: z.unknown().optional(),
+          projectId: z.string().min(1).max(128).optional()
+        }).parse(data)
+        return json(res, { result: await plugins.callRpc(args.id, args.method, args.params, args.projectId) })
+      }
+      if (route === "/api/plugins/event") {
+        const target = library.get(z.string().parse(data.project))
+        const event = pluginHostEventSchema.parse(data.event) as PluginHostEvent
+        return json(res, { ok: true, delivered: plugins.emitHostEvent(target, event) })
+      }
       const book = library.get(z.string().parse(data.project))
       if (route === "/api/memory") return json(res,await memoryRequest(memory,analysis,book,data))
       const mode = z.enum(["novel", "script"]).parse(data.mode ?? (book.info.studio ? "script" : "novel"))
       if (route === "/api/handoff") {
-        await handoffAction(book, z.uuid().parse(data.id), z.enum(["folder", "app", "import"]).parse(data.action),
+        await handoffAction(book, z.uuid().parse(data.id), z.enum(["folder", "app", "import", "cancel"]).parse(data.action),
           z.string().max(500_000).parse(data.raw ?? ""))
         return json(res, { ok: true })
       }
@@ -272,7 +349,17 @@ export function makeServer(storage: string, desktop?: DesktopBridge) {
         case "/api/revision": return json(res, revision(book, path, z.string().parse(data.id)))
         case "/api/save": return json(res, await serial(book.info.id, async () => {
           await allowWrite(book, path, mode)
-          return saveWithTrace(book, path, z.string().length(64).parse(data.hash), z.string().max(maxChars).parse(data.text), data.changes, change=>memory.saved(book,change))
+          return saveWithTrace(
+            book,
+            path,
+            z.string().length(64).parse(data.hash),
+            z.string().max(maxChars).parse(data.text),
+            data.changes,
+            change => memory.saved(book, change),
+            archived => {
+              try { plugins.emitDocumentSaved(book, archived) } catch { /* isolated */ }
+            }
+          )
         }))
         case "/api/history": return json(res, book.history(path))
         case "/api/preview": return json(res, { text: book.preview(path, z.string().parse(data.id)) })
@@ -305,6 +392,6 @@ export function makeServer(storage: string, desktop?: DesktopBridge) {
       else json(res, { message }, error instanceof Problem ? error.status : error instanceof z.ZodError ? 400 : 500)
     }
   })
-  server.on("close", () => { analysis.close();codex.disconnect();void memory.shutdown() })
-  return { server, codex, memory }
+  server.on("close", () => { analysis.close();codex.disconnect();void memory.shutdown();void plugins.shutdown() })
+  return { server, codex, memory, plugins }
 }

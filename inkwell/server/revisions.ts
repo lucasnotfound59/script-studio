@@ -6,7 +6,7 @@ import { z } from "zod"
 import { atomic, hash, Problem, type Book } from "./files.ts"
 import type { SavedChange } from "./memory/indexer.ts"
 import { maxChars } from "../shared/types.ts"
-import { authorEdit, type Attribution, type Revision, type RevisionText } from "../shared/workbench.ts"
+import { authorEdit, type Attribution, type ChangeGroup, type Revision, type RevisionText } from "../shared/workbench.ts"
 
 const trace = z.array(z.object({
   kind: z.enum(["author", "agent"]), label: z.string().max(100), action: z.string().max(80),
@@ -34,8 +34,8 @@ export function revision(book: Book, path: string, id: string): RevisionText {
     ...JSON.parse(gunzipSync(readFileSync(file + ".gz")).toString("utf8")) }
 }
 function remember(book: Book, path: string, before: string, after: string, by: Attribution,
-  added = after.length, removed = before.length) {
-  if (before === after) return
+  added = after.length, removed = before.length): string | undefined {
+  if (before === after) return undefined
   const dir = location(book, path)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   clock = Math.max(Date.now(), clock + 1)
@@ -43,6 +43,7 @@ function remember(book: Book, path: string, before: string, after: string, by: A
   const meta: Revision = { id, time: clock, ...by, added, removed }
   writeFileSync(join(dir, id + ".gz"), gzipSync(JSON.stringify({ before, after })), { mode: 0o600, flag: "wx" })
   atomic(join(dir, id + ".json"), JSON.stringify(meta))
+  return id
 }
 
 export function workflowRevision(book: Book, path: string, before: string, after: string, action: string) {
@@ -56,7 +57,25 @@ export function importRevision(book: Book, path: string, model: string) {
     : { kind: "agent", label: model.slice(0, 100), action: "从原稿整理" })
 }
 
-export function saveWithTrace(book: Book, path: string, expected: string, text: string, changes: unknown, onSaved?: (change:SavedChange)=>void) {
+export type ArchivedSave = {
+  path: string
+  priorHash: string
+  hash: string
+  priorText: string
+  text: string
+  revisionIds: string[]
+  changes: ChangeGroup[]
+}
+
+export function saveWithTrace(
+  book: Book,
+  path: string,
+  expected: string,
+  text: string,
+  changes: unknown,
+  onSaved?: (change: SavedChange) => void,
+  onArchived?: (info: ArchivedSave) => void
+) {
   const current = book.read(path)
   if (current.text === text && !onSaved) return current
   if (current.hash !== expected) throw new Problem("磁盘上的版本已改变，已暂停自动保存。", 409)
@@ -83,6 +102,7 @@ export function saveWithTrace(book: Book, path: string, expected: string, text: 
     try { onSaved({path,prior:current.text,body:text,hash:saved.hash,events}) }
     catch (error) { console.warn("Memory write pending", (error as Error).name) }
   }
+  const revisionIds: string[] = []
   try {
     const dir = location(book, path)
     const last = existsSync(dir) ? readdirSync(dir).filter(name => name.endsWith(".json")).sort().at(-1) : undefined
@@ -91,13 +111,34 @@ export function saveWithTrace(book: Book, path: string, expected: string, text: 
       const prior = latest.kind === "workflow" && book.info.studio
         ? latest.after.replace(/^【校验:[A-Z0-9-]+-r\d+】[ \t]*(?:\n|$)/, "").replace(/^【本集读取回执】\n[\s\S]*?\n【回执结束】(?:\n|$)/, "")
         : latest.after
-      if (prior !== current.text) remember(book, path, prior, current.text,
-        { kind: "external", label: "外部变动", action: "编辑器外或未记录的变更" })
+      if (prior !== current.text) {
+        const extId = remember(book, path, prior, current.text,
+          { kind: "external", label: "外部变动", action: "编辑器外或未记录的变更" })
+        if (extId) revisionIds.push(extId)
+      }
     }
-    for (const part of parts) remember(book, path, part.before, part.after, part.by, part.added, part.removed)
+    for (const part of parts) {
+      const id = remember(book, path, part.before, part.after, part.by, part.added, part.removed)
+      if (id) revisionIds.push(id)
+    }
   } catch (error) {
     console.error("Unable to archive changes", error instanceof Error ? error.name : "UnknownError")
     return { ...saved, traceWarning: "正文已保存，未能保存本次差异。请检查历史目录空间。" }
+  }
+  if (onArchived && (events.length || current.text !== text)) {
+    try {
+      onArchived({
+        path,
+        priorHash: current.hash,
+        hash: saved.hash,
+        priorText: current.text,
+        text,
+        revisionIds,
+        changes: events
+      })
+    } catch {
+      // Plugin notifications must never interfere with saving.
+    }
   }
   return saved
 }

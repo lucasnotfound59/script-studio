@@ -20,6 +20,80 @@ export function endpoint(base: string) {
 type Message = { role: "user" | "assistant"; content: string }
 type Chunk = { choices?: { delta?: { content?: string }; message?: { content?: string }; finish_reason?: string | null }[]; error?: unknown }
 
+function sanitizeErrorText(text: string, secret?: string) {
+  let cleaned = text.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim()
+  if (secret && secret.length >= 6) cleaned = cleaned.split(secret).join("[已隐藏]")
+  cleaned = cleaned.replace(/sk-[a-zA-Z0-9_-]{8,}/g, "[已隐藏]")
+  return cleaned.length > 200 ? cleaned.slice(0, 200) + "…" : cleaned
+}
+
+export async function readUpstreamError(response: { destroy(): unknown } & AsyncIterable<unknown>, status: number, secret?: string) {
+  const chunks: Buffer[] = []
+  let size = 0
+  try {
+    for await (const part of response) {
+      const buf = Buffer.isBuffer(part) ? part : Buffer.from(String(part))
+      const remain = 512 - size
+      if (remain <= 0) break
+      chunks.push(buf.length > remain ? buf.subarray(0, remain) : buf)
+      size += Math.min(buf.length, remain)
+      if (size >= 512) break
+    }
+  } catch {
+    // Fall back to HTTP status alone when the error body cannot be read.
+  } finally {
+    response.destroy()
+  }
+  const raw = Buffer.concat(chunks).toString("utf8").trim()
+  let detail = ""
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as { error?: { message?: unknown } | string; message?: unknown }
+      if (typeof parsed.error === "string") detail = parsed.error
+      else if (parsed.error && typeof parsed.error.message === "string") detail = parsed.error.message
+      else if (typeof parsed.message === "string") detail = parsed.message
+    } catch {
+      if (!raw.startsWith("<")) detail = raw
+    }
+  }
+  const safe = detail ? sanitizeErrorText(detail, secret) : ""
+  return "自定义 API 返回 HTTP " + status + (safe ? "：" + safe : "") + "，请检查地址、模型及授权。"
+}
+
+export async function testCustom(config: CustomConfig, signal: AbortSignal) {
+  const url = endpoint(config.base)
+  try {
+    const body = JSON.stringify({
+      model: config.model,
+      max_tokens: 1,
+      stream: false,
+      messages: [{ role: "user", content: "hi" }]
+    })
+    const send = url.protocol === "https:" ? httpsRequest : httpRequest
+    const response = await new Promise<IncomingMessage>((resolve, reject) => {
+      const outgoing = send(url, {
+        method: "POST", agent: false,
+        headers: {
+          "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body), "Accept-Encoding": "identity",
+          ...(config.key ? { Authorization: "Bearer " + config.key } : {})
+        },
+        signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+      }, resolve)
+      outgoing.on("error", reject)
+      outgoing.end(body)
+    })
+    const status = response.statusCode ?? 0
+    if (status < 200 || status >= 300) {
+      throw new Problem(await readUpstreamError(response, status, config.key), 502)
+    }
+    response.destroy()
+    return { ok: true, model: config.model, status, message: "连接成功（HTTP " + status + "，模型：" + config.model + "）。" }
+  } catch (error) {
+    if (error instanceof Problem) throw error
+    throw new Problem("自定义 API 连接失败，请检查地址、网络或 TLS 证书。", 502)
+  }
+}
+
 export async function askCustom(config: CustomConfig, prompt: string, prior: Message[], emit: Emit, signal: AbortSignal, task = writingTask) {
   const url = endpoint(config.base)
   const preview = new StreamPreview(emit)
@@ -47,8 +121,7 @@ export async function askCustom(config: CustomConfig, prompt: string, prior: Mes
     })
     const status = response.statusCode ?? 0
     if (status < 200 || status >= 300) {
-      response.destroy()
-      throw new Problem("自定义 API 返回 HTTP " + status + "，请检查地址、模型及授权。", 502)
+      throw new Problem(await readUpstreamError(response, status, config.key), 502)
     }
     response.setEncoding("utf8")
     if (response.headers["content-type"]?.includes("application/json")) {

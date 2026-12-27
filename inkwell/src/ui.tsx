@@ -1,31 +1,50 @@
-import { useEffect, useRef, type ComponentProps, type ReactNode } from "react"
+import { useEffect, useId, useRef, type ComponentProps, type ReactNode } from "react"
 import { X } from "lucide-react"
 
 export function Icon({ label, children, className = "", ...rest }: ComponentProps<"button"> & { label: string }) {
   return <button type="button" className={"icon " + className} aria-label={label} title={label} {...rest}>{children}</button>
 }
 
-export function Modal({ title, children, close, wide = false }: {
-  title: string; children: ReactNode; close: () => void; wide?: boolean
+function outsideDialog(dialog: HTMLDialogElement, x: number, y: number) {
+  const box = dialog.getBoundingClientRect()
+  return x < box.left || x > box.right || y < box.top || y > box.bottom
+}
+
+export function Modal({ title, children, close, wide = false, busy = false, dismissible = true }: {
+  title: string; children: ReactNode; close: () => void; wide?: boolean; busy?: boolean; dismissible?: boolean
 }) {
   const ref = useRef<HTMLDialogElement>(null)
+  const backdropDownRef = useRef(false)
+  const titleId = useId()
+  const canClose = !busy && dismissible
   useEffect(() => {
     const dialog = ref.current!
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
     dialog.showModal()
-    return () => dialog.close()
+    const auto = dialog.querySelector<HTMLElement>("[autofocus]:not(:disabled)")
+    if (auto) auto.focus()
+    else dialog.focus({ preventScroll: true })
+    return () => {
+      dialog.close()
+      if (previous?.isConnected) previous.focus({ preventScroll: true })
+    }
   }, [])
-  return <dialog ref={ref} aria-label={title} className={wide ? "wide" : undefined} onCancel={e => {
+  return <dialog ref={ref} tabIndex={-1} aria-labelledby={titleId} className={wide ? "wide" : undefined} onCancel={e => {
         // A nested file input also emits "cancel" when the native picker closes.
         if (e.target !== e.currentTarget) return
         e.preventDefault()
-        close()
+        if (canClose) close()
       }}
-      onClick={e => { if (e.target === ref.current) {
-        const box = ref.current!.getBoundingClientRect()
-        if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) close()
-      } }}>
-    <div className="dialog-head"><h2>{title}</h2><Icon label="关闭" onClick={close}><X /></Icon></div>
-    {children}
+      onPointerDown={e => {
+        backdropDownRef.current = e.target === ref.current && outsideDialog(ref.current, e.clientX, e.clientY)
+      }}
+      onClick={e => {
+        const startedOutside = backdropDownRef.current
+        backdropDownRef.current = false
+        if (canClose && startedOutside && e.target === ref.current && outsideDialog(ref.current, e.clientX, e.clientY)) close()
+      }}>
+    <div className="dialog-head"><h2 id={titleId}>{title}</h2><Icon label="关闭" disabled={!canClose} onClick={() => { if (canClose) close() }}><X /></Icon></div>
+    <div className="dialog-body">{children}</div>
   </dialog>
 }
 
