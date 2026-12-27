@@ -58,14 +58,21 @@ function ApprovalPane({ plan, confirm, cancel, busy }: {
       {item ? <div className="reading" key={item.path}>{item.text}</div> :
         patch && <div className="diff-scroll" key={patch.path}><Diff before={patch.before ?? ""} after={patch.after} /></div>}
     </div>
-    {writing && <div className="constraints">{rules.map((s, i) => <input key={i} aria-label={"约束 " + (i+1)} maxLength={240} value={s}
-      placeholder={["1 · 世界观或文风硬规则", "2 · 人物状态或禁区", "3 · 场次或伏笔要求"][i]}
+    {writing && <div className="constraints">{rules.map((s, i) => <input key={i} aria-label={"约束 " + (i + 1) + "（必填）"} maxLength={240} value={s}
+      placeholder={["1 · 世界观或文风硬规则（必填）", "2 · 人物状态或禁区（必填）", "3 · 场次或伏笔要求（必填）"][i]}
       onChange={e => setRules(rules.map((v, j) => j === i ? e.target.value : v))} />)}</div>}
     {!!plan.exceptions.length && <p className="error">仍有下列硬规则例外。请逐条确认或退回修改。</p>}
     {plan.exceptions.map((e, i) => <label className="check" key={i} title={e}>
       <input type="checkbox" checked={accepted.includes(e)} onChange={() => setAccepted(accepted.includes(e) ? accepted.filter(t => t !== e) : [...accepted, e])} />
-      接受本次例外　{e.split("；").at(-1)}
+      <span>接受本次例外　{e}</span>
     </label>)}
+    {(() => {
+      const missingRules = writing && rules.some(s => !s.trim())
+      const missingExceptions = accepted.length !== plan.exceptions.length
+      if (!(next < 0 || !writing) || (!missingRules && !missingExceptions)) return null
+      const reasons = [missingRules && "请先填完三条必填约束", missingExceptions && "请先勾选全部硬规则例外"].filter(Boolean)
+      return <p className="hint" style={{ color: "var(--amber)", marginTop: 6 }}>{reasons.join("，")}后才能确认。</p>
+    })()}
     <div className="buttons"><button className="quiet" disabled={busy} onClick={cancel}>退回修改</button>
       {next >= 0 && writing ? <button className="primary" onClick={() => pick(next)}>阅读下一份</button> :
         <button className="primary" disabled={busy || (writing && rules.some(s => !s.trim())) || accepted.length !== plan.exceptions.length}
@@ -82,8 +89,9 @@ export function StudioDialog({ book, desk, close, select, changed, create, backg
 }) {
   const [flow, setFlow] = useState<Flow>()
   const [tab, setTab] = useState<"active" | "queue" | "changes" | "rework" | "basis">("active")
-  const [source, setSource] = useState<{ cutoff: number; docs: {path: string; text: string}[]; mirror: boolean; ticket: string }>()
+  const [source, setSource] = useState<{ cutoff: number; docs: { path: string; text: string }[]; mirror: boolean; ticket: string }>()
   const [compact, setCompact] = useState("")
+  const [compactInitial, setCompactInitial] = useState("")
   const [batch, setBatch] = useState(0)
   const [seen, setSeen] = useState(0)
   const [scan, setScan] = useState<Scan>()
@@ -92,6 +100,7 @@ export function StudioDialog({ book, desk, close, select, changed, create, backg
   const [expanded, setExpanded] = useState("")
   const [episode, setEpisode] = useState("")
   const [reason, setReason] = useState("")
+  const [pendingLeave, setPendingLeave] = useState<{ kind: "close" } | { kind: "tab"; target: "active" | "queue" | "changes" | "rework" | "basis" }>()
   const run = async (action: string, extra: Record<string, unknown> = {}) => {
     if (busy) return
     setBusy(true); setError("")
@@ -105,7 +114,8 @@ export function StudioDialog({ book, desk, close, select, changed, create, backg
         const latest = await api<NonNullable<typeof source>>("workflow", data)
         setSource(latest); setBatch(0); setSeen(0)
         const combined = latest.docs.map(d => d.text.split("\n").slice(1).join("\n").trim()).join("\n\n")
-        setCompact(combined.length <= 5000 ? combined : "")
+        const seedCompact = combined.length <= 5000 ? combined : ""
+        setCompact(seedCompact); setCompactInitial(seedCompact)
         setTab("basis")
         return
       }
@@ -116,12 +126,35 @@ export function StudioDialog({ book, desk, close, select, changed, create, backg
       const result = await api<Flow & { project: Project }>("workflow", data)
       if (action !== "inspect" && action !== "show" && action !== "runtime") await changed(result.project, result.focus)
       setFlow(result)
+      if (action === "rebuild") { setCompact(""); setCompactInitial("") }
+      if (action === "recheck" || action === "rework") { setEpisode(""); setReason("") }
       if (action !== "inspect" || flow) setTab("active")
       setScan(undefined)
+      setPendingLeave(undefined)
     } catch (e) { setError(errorText(e)) }
     finally { setBusy(false) }
   }
   useEffect(() => { void run("inspect") }, [book.id])
+  const dirty = (tab === "basis" && compact !== compactInitial) || (tab === "rework" && (!!episode.trim() || !!reason.trim()))
+  const requestClose = () => {
+    if (busy) return
+    if (dirty) { setPendingLeave({ kind: "close" }); return }
+    close()
+  }
+  const requestTab = (target: "active" | "queue" | "changes" | "rework" | "basis") => {
+    if (busy || target === tab) return
+    if (dirty) { setPendingLeave({ kind: "tab", target }); return }
+    if (target === "changes") void run("scan")
+    else setTab(target)
+  }
+  const confirmLeave = () => {
+    const pending = pendingLeave
+    setPendingLeave(undefined)
+    if (!pending) return
+    if (pending.kind === "close") close()
+    else if (pending.target === "changes") void run("scan")
+    else setTab(pending.target)
+  }
   const active = flow?.active
   const plan = flow?.preview
   const action = active && actionFor(active)
@@ -134,40 +167,67 @@ export function StudioDialog({ book, desk, close, select, changed, create, backg
   }
   const links = (paths: string[], writable = false) => <div className="flow-files">{paths.map(path => {
     const available = book.files.includes(path)
+    const creatable = path.startsWith("分集大纲/第")
     return <div className="row" key={path}>
-      <button disabled={!available && !path.startsWith("分集大纲/第")} onClick={() => available ? select(path) : create("outline", /第(\d+)集/.exec(path)?.[1])}>
-        {available ? <FileText /> : <Plus />}{path}{!available && " · 待建"}</button>
+      <button disabled={!available && !creatable} onClick={() => available ? select(path) : create("outline", /第(\d+)集/.exec(path)?.[1])}>
+        {available ? <FileText /> : creatable ? <Plus /> : <FileText style={{ opacity: 0.45 }} />}{path}{!available && " · 待建"}</button>
       {writable && available && active?.status.startsWith("进行中") && <Icon className="push" label={"协作编辑 " + title(path)}
         onClick={() => select(path, episodePrompt(path))}><Sparkles /></Icon>}
     </div>
   })}</div>
-  return <Modal title="剧本工作台" close={close} wide>
+  const showStarHint = !!active && active.step !== "待完成" && active.status.startsWith("进行中") && active.targets.some(path => book.files.includes(path))
+  const statusColor = (status: string) => {
+    if (status === "已完成") return "var(--accent-ink)"
+    if (status.startsWith("进行中") || status === "待编剧确认") return "var(--accent)"
+    if (status === "需复查") return "var(--amber)"
+    return "var(--muted)"
+  }
+  const steps = active ? (active.episode ? ["拼包", "分场", "写作", "审稿", "更新前情", "待完成"] : ["立项", "人物", "大纲", "主线检查", "伏笔检查", "人物检查"]) : []
+  const mappedStep = active ? (active.step === "回改" ? "拼包" : active.step === "复查" ? "更新前情" : active.step) : ""
+  const currentStepIdx = steps.indexOf(mappedStep)
+  const unreadBatches = source ? Math.max(0, Math.ceil(source.cutoff / 5) - (seen + 1)) : 0
+  return <Modal title="剧本工作台" close={requestClose} wide>
     <div className="flow-header">
-      <button aria-pressed={tab === "active"} onClick={() => setTab("active")}>当前任务</button>
-      <button aria-pressed={tab === "queue"} onClick={() => setTab("queue")}>进度 {done}/{flow?.tasks.length ?? 0}</button>
-      <button aria-pressed={tab === "changes"} disabled={busy} onClick={() => void run("scan")}>核对改动</button>
-      <button aria-pressed={tab === "rework"} onClick={() => setTab("rework")}>回改与复查</button>
+      <button aria-pressed={tab === "active"} disabled={busy} onClick={() => requestTab("active")}>当前任务</button>
+      <button aria-pressed={tab === "queue"} disabled={busy} onClick={() => requestTab("queue")}>进度 {done}/{flow?.tasks.length ?? 0}</button>
+      <button aria-pressed={tab === "changes"} disabled={busy} onClick={() => requestTab("changes")}>核对改动</button>
+      <button aria-pressed={tab === "rework"} disabled={busy} onClick={() => requestTab("rework")}>回改与复查</button>
       <Icon className="push" label="刷新工作台" disabled={busy} onClick={() => void run("inspect")}><RefreshCw /></Icon>
     </div>
+    {pendingLeave && <div className="flow-error" role="alert">
+      <CircleAlert />
+      <span>当前输入尚未保存，确定放弃修改并继续？</span>
+      <button type="button" className="text-btn push" onClick={() => setPendingLeave(undefined)}>留在这里</button>
+      <button type="button" className="quiet" style={{ color: "var(--rust)", borderColor: "var(--rust)" }} onClick={confirmLeave}>放弃修改</button>
+    </div>}
     {error && <div className="flow-error" role="alert"><CircleAlert />{error}<Icon label="关闭错误" onClick={() => setError("")}><X /></Icon></div>}
     {busy && <p className="hint" role="status">正在核对本地文件…</p>}
     {tab === "active" && !plan && flow && <>
       {flow.message && <p className="flow-message">{flow.message}</p>}
       {active ? <>
         <div className="stage-line">
-          {(active.episode ? ["拼包", "分场", "写作", "审稿", "更新前情", "待完成"] : ["立项", "人物", "大纲", "主线检查", "伏笔检查", "人物检查"]).map(step =>
-            <span key={step} className={active.step === step ? "on" : ""}>{step}</span>)}
+          {steps.map((step, i) => {
+            const isDone = currentStepIdx >= 0 && i < currentStepIdx
+            const isOn = i === currentStepIdx
+            return <span key={step}
+              className={isDone ? "done" : isOn ? "on" : ""}
+              aria-current={isOn ? "step" : undefined}
+              style={isDone ? { color: "var(--accent-ink)", borderColor: "var(--accent)" } : undefined}>
+              {isDone ? "✓ " : ""}{step}
+            </span>
+          })}
         </div>
-        <div className="row"><h3>{active.id}　{active.name} · {active.step}</h3><small className="push">{active.status}</small></div>
+        <div className="row"><h3>{active.id}　{active.name} · {active.step}</h3><small className="push" style={{ color: statusColor(active.status), fontWeight: 500 }}>{active.status}</small></div>
         {active.reason && <p className="flow-message">{active.reason}</p>}
         <p className="hint">{active.pending ? "等待确认 · " + active.pending :
           ({ 立项: "补全项目配置、世界观与文风，移除模板说明。", 人物: "一人一份小传。填写固定设定、台词样例，状态日志先留空。",
             大纲: "先写总览、伏笔与秘密，再逐集补齐细纲。", 拼包: "按本集计划提取出场人物、前情、上一集最后一场和本集禁区。",
             分场: "核读本集写作包，按场号连续填写五列分场表。", 写作: "核读后按已确认的场次写正文，工作台自动维护回执。",
-            审稿: "完成九项审读与修改记录，检查文风和读取回执，再由编剧验收。", 更新前情: "打开前情草案填写四节摘要。只在编剧确认后写入人物、伏笔、秘密和全剧前情。"
+            审稿: "完成九项审读与修改记录，检查文风和读取回执，再由编剧验收。", 更新前情: "打开前情草案填写四节摘要。只在编剧确认后写入人物、伏笔、秘密和全剧前情。",
+            回改: "按回改原因重新拼包并修订对应集数。", 复查: "核对本集摘要与前后衔接，确认状态、伏笔与秘密更新。"
           } as Record<string, string>)[active.step] ?? "按当前任务核对资料和产出，确认无误后提交。"}</p>
         <div className="flow-grid">
-          <div><h4>本步稿件 · 点星标带入协作要求</h4>{links(active.targets, active.step !== "待完成")}
+          <div><h4>本步稿件{showStarHint ? " · 点星标带入协作要求" : ""}</h4>{links(active.targets, active.step !== "待完成")}
             {active.step === "人物" && <button className="text-btn" onClick={() => create("character")}><Plus />新建人物小传</button>}</div>
           <div><h4>本步资料</h4>{links(active.sources.filter(path => book.files.includes(path) && !active.targets.includes(path)))}
             {!active.sources.length && <p className="hint">依照当前步骤核对本地资料。</p>}</div>
@@ -193,13 +253,18 @@ export function StudioDialog({ book, desk, close, select, changed, create, backg
       <p className="hint">{flow.hint}</p>
       <div className="tasks">{flow.tasks.map(row => <div className="task" key={row.id}>
         <button aria-expanded={expanded === row.id} onClick={() => setExpanded(expanded === row.id ? "" : row.id)}>
-          <ChevronRight /><span>{row.id}　{row.name}</span><span className="push">{row.status}</span></button>
+          <ChevronRight /><span>{row.id}　{row.name}</span>
+          <span className="push" style={{ color: statusColor(row.status), fontWeight: row.status === "待做" ? 400 : 600 }}>{row.status}</span>
+        </button>
         {expanded === row.id && <div className="task-files">
           <small>前置　{row.required.join("、") || "无"}</small>
           {row.note && <p>{row.note.replace(/[a-f0-9]{64}/g, code => code.slice(0, 10) + "…")}</p>}
           {!!row.episode && links(book.files.filter(f => f.split("/").length === 2 && f.includes("第" + String(row.episode).padStart(3, "0") + "集")))}
           {!row.episode && row.id === "1-1" && links(book.files.filter(f => /^(设定|文风)\//.test(f)))}
-          {["待做", "需复查"].includes(row.status) && <button className="quiet" disabled={busy || !!active} onClick={() => void run("claim", { task: row.id })}>开始此任务</button>}
+          {["待做", "需复查"].includes(row.status) && <>
+            <button className="quiet" disabled={busy || !!active} onClick={() => void run("claim", { task: row.id })}>开始此任务</button>
+            {!!active && <small className="hint" style={{ marginLeft: 8 }}>请先完成或退回当前任务「{active.name}」</small>}
+          </>}
           {(row.status.startsWith("进行中") || row.status === "待编剧确认") && <button className="quiet" onClick={() => void run("inspect", { task: row.id })}>继续此任务</button>}
         </div>}
       </div>)}</div>
@@ -215,23 +280,26 @@ export function StudioDialog({ book, desk, close, select, changed, create, backg
       <h3>重编截至第 {source.cutoff} 集的前情</h3>
       <p className="hint">此处只展示截止集内已核实的分集摘要，每批五集。请按批核读并撰写压缩稿。{source.mirror ? "将同时更新同一截止集的全剧前情。" : "不会覆盖较晚的全剧前情。"}保存之前会再次校验全部摘要依据。</p>
       <div className="dual">
-        <div className="reading" key={batch}>{source.docs.slice(batch*5,batch*5+5).map(d => d.text).join("\n\n")}</div>
+        <div className="reading" key={batch}>{source.docs.slice(batch * 5, batch * 5 + 5).map(d => d.text).join("\n\n")}</div>
         <textarea className="prompt-text compact-history" aria-label="压缩前情正文" value={compact} maxLength={5000} onChange={e => setCompact(e.target.value)} />
       </div>
+      {unreadBatches > 0 && <p className="hint" style={{ color: "var(--amber)" }}>还有 {unreadBatches} 批摘要未核读，请点「下一批」逐批看完后再保存。</p>}
       <div className="buttons">
-        <button className="quiet" disabled={batch === 0} onClick={() => setBatch(batch-1)}>上一批</button>
-        <small>{batch+1} / {Math.ceil(source.cutoff/5)}</small>
-        <button className="quiet" disabled={(batch+1)*5 >= source.cutoff} onClick={() => { setBatch(batch+1); setSeen(Math.max(seen, batch+1)) }}>下一批</button>
+        <button className="quiet" disabled={batch === 0} onClick={() => setBatch(batch - 1)}>上一批</button>
+        <small>{batch + 1} / {Math.ceil(source.cutoff / 5)}</small>
+        <button className="quiet" disabled={(batch + 1) * 5 >= source.cutoff} onClick={() => { setBatch(batch + 1); setSeen(Math.max(seen, batch + 1)) }}>下一批</button>
         <small>{compact.length} / 5000</small>
-        <button className="primary" disabled={!compact.trim() || busy || (seen+1)*5 < source.cutoff} onClick={() => void run("rebuild", { ticket: source.ticket, text: compact })}>确认核读并保存</button>
+        <button className="primary" disabled={!compact.trim() || busy || unreadBatches > 0} onClick={() => void run("rebuild", { ticket: source.ticket, text: compact })}>确认核读并保存</button>
       </div>
     </>}
     {tab === "rework" && <>
       <p className="hint">对已完成的分集创建独立回改任务，或只复查摘要和状态。会写回原进度表。</p>
       <label className="field">集号<input type="number" min={1} max={999} value={episode} onChange={e => setEpisode(e.target.value)} /></label>
       <label className="field">原因<textarea required value={reason} maxLength={400} onChange={e => setReason(e.target.value)} /></label>
-      <div className="buttons">{[["recheck", "只复查状态"], ["rework", "新增回改任务"]].map(([key, label]) =>
-        <button className="quiet" key={key} disabled={busy || !episode || !reason.trim()} onClick={() => void run(key, { episode: Number(episode), reason })}>{label}</button>)}</div>
+      <div className="buttons">
+        <button className="quiet" disabled={busy || !episode || !reason.trim()} onClick={() => void run("recheck", { episode: Number(episode), reason })}>只复查状态</button>
+        <button className="primary" disabled={busy || !episode || !reason.trim()} onClick={() => void run("rework", { episode: Number(episode), reason })}>新增回改任务</button>
+      </div>
     </>}
   </Modal>
 }

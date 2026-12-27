@@ -75,9 +75,12 @@ export function ReferenceLibrary({ book, close, updated, open, classify }: {
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState("")
   const [editing, setEditing] = useState("")
+  const [dragging, setDragging] = useState(false)
+  const [confirmClose, setConfirmClose] = useState(false)
+  const dragDepth = useRef(0)
   const ref = useRef<HTMLInputElement>(null)
   async function files(list: File[]) {
-    if (busy) return
+    if (busy || !list.length) return
     setBusy(true)
     setStatus("")
     for (const file of list) {
@@ -111,21 +114,55 @@ export function ReferenceLibrary({ book, close, updated, open, classify }: {
     setStatus("已保存 " + count + " 份资料。点文件名可独立研读，聊天框的回形针可以引用全文或节选。")
     setBusy(false)
   }
+  const requestClose = () => {
+    if (busy) return
+    if (items.length > 0 && !confirmClose) {
+      setConfirmClose(true)
+      return
+    }
+    close()
+  }
+  const blockedItems = items.filter(it => it.error || !it.text.trim())
   const available = book.files.filter(refPath)
-  return <Modal title="参考资料库" close={close} wide>
-    <p className="hint">可让 Agent 按内容拆成多份资料，或直接按原文件保存。只在你确认后发送给模型，原件和正文保持不变。</p>
-    <div className="ref-drop" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); void files([...e.dataTransfer.files]) }}>
+  return <Modal title="参考资料库" close={requestClose} wide>
+    <p className="hint">可让 AI 助手按内容拆成多份资料，或直接按原文件保存。只在你确认后发送给模型，原件和正文保持不变。</p>
+    <div className={"ref-drop" + (dragging ? " dragging" : "")}
+      style={dragging ? { borderColor: "var(--accent)", background: "var(--active)" } : undefined}
+      onDragEnter={e => { e.preventDefault(); dragDepth.current++; setDragging(true) }}
+      onDragOver={e => e.preventDefault()}
+      onDragLeave={e => { e.preventDefault(); dragDepth.current = Math.max(0, dragDepth.current - 1); if (!dragDepth.current) setDragging(false) }}
+      onDrop={e => {
+        e.preventDefault()
+        dragDepth.current = 0
+        setDragging(false)
+        const droppedItems = Array.from(e.dataTransfer.items ?? [])
+        let sawFolder = false
+        const accepted: File[] = []
+        if (droppedItems.length) {
+          for (const item of droppedItems) {
+            const entry = (item as DataTransferItem & { webkitGetAsEntry?: () => { isDirectory?: boolean } | null }).webkitGetAsEntry?.()
+            if (entry?.isDirectory) { sawFolder = true; continue }
+            const f = item.getAsFile()
+            if (f) accepted.push(f)
+          }
+        } else {
+          accepted.push(...e.dataTransfer.files)
+        }
+        if (sawFolder) setStatus("检测到拖入了文件夹。这里仅接收单个资料文件；如需整理整个文件夹，请使用首页「智能导入」。")
+        if (accepted.length) void files(accepted)
+      }}>
       <input hidden type="file" multiple ref={ref} accept=".txt,.md,.markdown,.doc,.docx,.rtf,.odt,.pdf,.csv,.json,.srt,.vtt,.epub,.html,.htm"
         onChange={e => { const selected = Array.from(e.target.files ?? []); e.target.value = ""; void files(selected) }} />
-      <button className="primary" disabled={busy} onClick={() => ref.current?.click()}><FileInput />选择资料文件</button>
+      <button className="quiet" disabled={busy} onClick={() => ref.current?.click()}><FileInput />选择资料文件</button>
       <button className="quiet" disabled={busy} onClick={() => {
         const id = crypto.randomUUID()
-        setItems(old => [...old, { id, name: "", text: "" }]); setEditing(id)
+        setConfirmClose(false)
+        setItems(old => [...old, { id, name: "粘贴资料 " + (old.length + 1), text: "" }]); setEditing(id)
       }}><Plus />粘贴文字</button>
       <small>也可拖入多个文档 · PDF、Word、EPUB、TXT、Markdown、RTF、ODT、HTML、CSV、字幕等 · 每份 32 MB 以内</small>
     </div>
     {status && <p className="flow-message">{status}</p>}
-    {busy && <p className="hint">正在本机处理…</p>}
+    {busy && <p className="hint" role="status">正在本机处理…</p>}
     <div className="reference-entries">
       {items.map(entry => <div key={entry.id}>
         <div className="row">
@@ -142,11 +179,20 @@ export function ReferenceLibrary({ book, close, updated, open, classify }: {
       {available.map(path => <button key={path} disabled={busy} title={path} onClick={() => open(path)}><FileText />
         {path.split("/").length > 2 ? path.slice("参考资料/".length).replace(/\.md$/i, "") : title(path)}</button>)}
     </div>
-    <Buttons close={close}>
+    {blockedItems.length > 0 && <div className="row" style={{ marginTop: 8, gap: 10 }}>
+      <small style={{ color: "var(--rust)" }}>有 {blockedItems.length} 项存在读取错误或内容为空，暂时无法启动自动切片分类。</small>
+      <button type="button" className="text-btn" disabled={busy} onClick={() => setItems(old => old.filter(it => !it.error && !!it.text.trim()))}>移除异常项</button>
+    </div>}
+    {confirmClose && <div className="row" style={{ marginTop: 8, gap: 10 }}>
+      <small style={{ color: "var(--amber)" }}>还有 {items.length} 份待导入资料未保存，关闭将丢弃当前列表。</small>
+      <button type="button" className="text-btn" onClick={() => setConfirmClose(false)}>继续编辑</button>
+      <button type="button" className="quiet" style={{ color: "var(--rust)", borderColor: "var(--rust)" }} onClick={close}>放弃并关闭</button>
+    </div>}
+    <Buttons close={requestClose}>
       <button className="quiet" disabled={busy || !items.some(it => !it.error && it.name.trim() && it.text.trim())} onClick={() => void save()}>导入参考资料</button>
-      <button className="primary" disabled={busy || items.some(it => it.error || !it.text.trim())}
-        onClick={() => classify(items.map((item,i) => ({ name: item.name.trim() || "资料" + (i+1), text: item.text })))}>
-        Agent 自动切片分类</button>
+      <button className="primary" disabled={busy || !items.length || blockedItems.length > 0}
+        onClick={() => classify(items.map((item, i) => ({ name: item.name.trim() || "资料" + (i + 1), text: item.text })))}>
+        AI 自动切片分类</button>
     </Buttons>
   </Modal>
 }

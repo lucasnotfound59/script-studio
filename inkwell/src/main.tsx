@@ -12,7 +12,7 @@ import { createRoot } from "react-dom/client"
 import { X } from "lucide-react"
 import type { NewFile } from "../server/files.ts"
 import { title, type Mode, type Project, type Destination, type DocumentData, type StudioOptions } from "../shared/types.ts"
-import { Sidebar, Toolbar, Manuscript, Empty, Grip, type Dialog } from "./Workspace.tsx"
+import { Sidebar, Toolbar, Manuscript, Empty, Grip, shortcut, type Dialog } from "./Workspace.tsx"
 import { CompareDialog, CreateDialog, HistoryDialog, NewStudio, ProjectMenu, ProviderDialog, download } from "./Dialogs.tsx"
 import { Chat } from "./Chat.tsx"
 import { StudioDialog } from "./StudioDialog.tsx"
@@ -33,10 +33,45 @@ import { MemoryPanel } from "./MemoryPanel.tsx"
 import { KnowledgeSettings } from "./KnowledgeSettings.tsx"
 import { MemoryModeDialog } from "./MemoryModeDialog.tsx"
 import type { MemoryItem } from "../shared/memory.ts"
+import type { PluginSummary } from "../shared/plugins.ts"
+import { PluginManager } from "./PluginManager.tsx"
+import { PluginPanel } from "./PluginPanel.tsx"
+import { emitPluginEvent, getSuggestionFeedbackConfig, hasSubscribedPlugin, isSha256Hex, listPlugins, sha256Hex, syncPluginSubscriptions } from "./plugins.ts"
 import "./memory.css"
 
 const blankSubscribe = () => () => {}
 const zero = () => 0
+
+function ToastStack({ notice, deskNotice, onClearNotice, onClearDeskNotice, dialogKey }: {
+  notice: string; deskNotice: string; onClearNotice: () => void; onClearDeskNotice: () => void; dialogKey?: string
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const items = [
+    ...(notice ? [{ id: "app", text: notice, clear: onClearNotice }] : []),
+    ...(deskNotice ? [{ id: "desk", text: deskNotice, clear: onClearDeskNotice }] : [])
+  ]
+  const visible = items.length > 0
+  useEffect(() => {
+    const el = ref.current as (HTMLDivElement & { showPopover?: () => void; hidePopover?: () => void }) | null
+    if (!el) return
+    try {
+      if (visible) {
+        if (el.matches(":popover-open")) el.hidePopover?.()
+        el.showPopover?.()
+      } else {
+        el.hidePopover?.()
+      }
+    } catch {
+      // Fallback for environments without Popover API support.
+    }
+  }, [visible, dialogKey])
+  return <div ref={ref} popover="manual" className="toast-stack" aria-live="polite">
+    {items.map(item => <div key={item.id} className="toast" role="status">
+      <span>{item.text}</span>
+      <Icon label="关闭提示" onClick={item.clear}><X /></Icon>
+    </div>)}
+  </div>
+}
 
 function App() {
   const [book, setBook] = useState<Project>()
@@ -52,6 +87,7 @@ function App() {
   const providerTab: "codex" | "google" | "api" = custom ? ("route" in custom ? "google" : "api") : "codex"
   const [step, setStep] = useState<Step>(() => readPref<Step>("tutorial", desktop && !readPref("didStart", false) ? 1 : 0))
   const [dialog, setDialog] = useState<Dialog | undefined>(() => step > 1 ? "tutorial" : step === 1 ? "welcome" : undefined)
+  const [knowledgeTab, setKnowledgeTab] = useState<string>()
   const [localOnly, setLocalOnly] = useState(() => readPref("offline", false))
   const [availableVersion, setAvailableVersion] = useState("")
   const loginCheck = useRef(0)
@@ -72,15 +108,30 @@ function App() {
   const [sizes, setSizes] = useState(() => readPref("sizes", { left: 0, right: 0 }))
   const [dark, setDark] = useState(() => readPref("dark", false))
   const [width, setWidth] = useState(innerWidth)
+  const [plugins, setPlugins] = useState<PluginSummary[]>([])
+  const [activePluginId, setActivePluginId] = useState("")
 
+  const openKnowledge = (tab?: string) => {
+    setKnowledgeTab(tab)
+    setDialog("knowledge")
+  }
   const show = (name: Dialog) => {
     if (name === "bring") setImportSeed(undefined)
+    if (name === "knowledge") setKnowledgeTab(undefined)
     if (name === "import") input.current?.click()
     else if (name === "create" || name === "character") {
       setSeeding(name === "character" ? { kind: "character" } : undefined)
       setDialog("create")
     } else setDialog(name)
   }
+  const openPluginPanel = (pluginId: string) => {
+    setActivePluginId(pluginId)
+    setDialog("pluginPanel")
+  }
+  const handlePluginsChanged = useCallback((next: PluginSummary[]) => {
+    syncPluginSubscriptions(next)
+    setPlugins(next)
+  }, [])
   const close = () => {
     if (step > 1) setDialog("tutorial")
     else if (returnHome.current) { returnHome.current = false; setDialog("welcome") }
@@ -144,6 +195,33 @@ function App() {
       throw new Error("当前文稿刚发生变化，请在保存后切换。")
     }
     const sameProject = project.id === book?.id
+    if (sameProject && previous && target && previous.path !== target && hasSubscribedPlugin(project.id)) {
+      const prevPath = previous.path
+      const prevText = previous.file.text
+      const prevHashPromise = !previous.file.dirty && isSha256Hex(previous.file.disk.hash)
+        ? Promise.resolve(previous.file.disk.hash)
+        : sha256Hex(prevText)
+      void prevHashPromise.then(hash => emitPluginEvent(project.id, {
+        type: "document.checkpoint",
+        at: Date.now(),
+        projectId: project.id,
+        path: prevPath,
+        hash,
+        text: prevText,
+        reason: "chapter_switch"
+      })).catch(() => {
+        // Plugin checkpoint failures must never disrupt switching documents.
+      })
+      void emitPluginEvent(project.id, {
+        type: "document.switched",
+        at: Date.now(),
+        projectId: project.id,
+        fromPath: prevPath,
+        toPath: target,
+        text: file?.text,
+        ...(isSha256Hex(file?.hash) ? { hash: file.hash } : {})
+      })
+    }
     if (!sameProject) setCustom(undefined)
     const backgroundKey = [project.id, nextMode, target].join("\0")
     if (file && gate) {
@@ -308,6 +386,9 @@ function App() {
       if (!desktop) warn(e)
       else setConnected(false)
     })
+    void listPlugins().then(result => setPlugins(result.plugins)).catch(() => {
+      // Plugin subsystem is optional; keep startup silent if unavailable.
+    })
     const resize = () => setWidth(innerWidth)
     window.addEventListener("resize", resize)
     return () => {
@@ -317,10 +398,17 @@ function App() {
     }
   }, [])
   useEffect(() => {
-    if (!notice && !desk?.notice) return
-    const timer = window.setTimeout(() => { setNotice(""); if (desk?.notice) desk.alert("") }, 6200)
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(""), 6200)
     return () => clearTimeout(timer)
-  }, [notice, desk, desk?.notice])
+  }, [notice])
+  const deskNotice = desk?.notice ?? ""
+  useEffect(() => {
+    if (!desk || !deskNotice) return
+    const current = desk
+    const timer = window.setTimeout(() => current.alert(""), 6200)
+    return () => clearTimeout(timer)
+  }, [desk, deskNotice])
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? "dark" : "light"
@@ -334,18 +422,29 @@ function App() {
     setFocus(value => !value)
     deskRef.current?.view.focus()
   }, [])
+  const saveDesk = useCallback(() => {
+    const current = deskRef.current
+    if (!current) return
+    if (current.file.conflict) setDialog("compare")
+    else if (current.readOnly && !current.file.dirty) current.alert("当前文稿为只读，无法保存。")
+    else void current.file.flush()
+  }, [])
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
       if (e.isComposing || dialog) return
-      if (e.key === "Escape" && focus) { e.preventDefault(); setFocus(false) }
+      if (e.key === "Escape" && focus) {
+        if (e.defaultPrevented || (e.target instanceof Element && e.target.closest(".cm-panel"))) return
+        e.preventDefault()
+        setFocus(false)
+      }
       if (e.metaKey || e.ctrlKey) {
-        if (e.shiftKey && e.key.toLowerCase() === "f") { e.preventDefault(); toggleFocus() }
-        if (e.key.toLowerCase() === "s") { e.preventDefault(); void deskRef.current?.file.flush() }
+        if (!e.altKey && e.shiftKey && e.key.toLowerCase() === "f") { e.preventDefault(); toggleFocus() }
+        if (!e.shiftKey && !e.altKey && e.key.toLowerCase() === "s") { e.preventDefault(); saveDesk() }
       }
     }
     window.addEventListener("keydown", keys)
     return () => window.removeEventListener("keydown", keys)
-  }, [dialog, focus, toggleFocus])
+  }, [dialog, focus, toggleFocus, saveDesk])
 
   useEffect(() => {
     if (!desktop) return
@@ -390,7 +489,7 @@ function App() {
         if (name === "rules" || name === "transfer" || name === "create" || name === "library") { show(name); return }
         if (name === "docx") { show("import"); return }
         if (!current || dialog) return
-        if (name === "save") void current.file.flush().catch(warn)
+        if (name === "save") saveDesk()
         if (name === "export") download(current)
         if (name === "focus") toggleFocus()
         if (name === "find") openSearchPanel(current.view)
@@ -430,8 +529,18 @@ function App() {
   }
   const showLeft = !focus && panes.left && !!book
   const showRight = !focus && panes.right && !!desk
-  const leftSize = showLeft ? Math.round(Math.min(Math.max(192, sizes.left || width * .19), 365, width * .29)) : 0
-  const rightSize = showRight ? Math.round(Math.min(Math.max(278, sizes.right || width * .255), 550, width - leftSize - 395)) : 0
+  const effectiveWidth = Math.max(850, width)
+  const leftMax = Math.min(365, effectiveWidth * .29)
+  const leftSize = showLeft ? Math.round(Math.min(Math.max(192, sizes.left || effectiveWidth * .19), leftMax)) : 0
+  const rightMax = Math.max(0, Math.min(550, effectiveWidth - leftSize - 395))
+  const rightMin = Math.min(278, rightMax)
+  const rightSize = showRight ? Math.round(Math.min(Math.max(rightMin, sizes.right || effectiveWidth * .255), rightMax)) : 0
+  const parkedDesks = Array.from(background.current.values())
+  const pluginLinks = plugins
+    .filter(plugin => plugin.enabled && plugin.compatible && plugin.hasUi)
+    .map(plugin => ({ id: plugin.id, label: plugin.manifest.ui?.navLabel || plugin.manifest.name }))
+  const activePlugin = plugins.find(plugin => plugin.id === activePluginId)
+  const suggestionFeedback = plugins.length ? getSuggestionFeedbackConfig(book?.id) : undefined
   const css = {
     "--left": leftSize + "px", "--right": Math.max(0, rightSize) + "px",
     "--body-size": style.size + "px", "--body-leading": style.height, "--body-font": fonts[style.font]?.face ?? "var(--song)",
@@ -440,24 +549,26 @@ function App() {
   } as CSSProperties
   return <div className={"workbench" + (focus ? " focused" : "")} style={css}>
     {book && <div className="left-pane" hidden={!showLeft}>
-      <Sidebar book={book} mode={mode} desk={desk} availableVersion={availableVersion} select={path => jump(path)} changeMode={changeMode} show={show} dark={dark} toggleTheme={() => setDark(!dark)}
-        folder={() => void open().catch(warn)} refresh={() => void refresh().catch(warn)} />
+      <Sidebar key={book.id} book={book} mode={mode} desk={desk} background={parkedDesks} availableVersion={availableVersion} select={path => jump(path)} changeMode={changeMode} show={show} dark={dark} toggleTheme={() => setDark(!dark)}
+        folder={() => void open().catch(warn)} refresh={() => void refresh().catch(warn)}
+        pluginLinks={pluginLinks} openPlugin={openPluginPanel} />
     </div>}
-    {showLeft && <Grip side="left" resize={left => setSizes({ ...sizes, left })} />}
+    {showLeft && <Grip side="left" value={leftSize} min={192} max={leftMax} resize={left => setSizes({ ...sizes, left })} />}
     <main>
-      <Toolbar desk={desk} show={show} focus={focus} toggleFocus={toggleFocus}
+      <Toolbar desk={desk} show={show} focus={focus} panes={panes} toggleFocus={toggleFocus}
         left={() => setPanes({ ...panes, left: !panes.left })} right={() => setPanes({ ...panes, right: !panes.right })}
-        settings={() => show("config")} openMemoryMode={() => show("memoryMode")} />
+        openMemoryMode={() => show("memoryMode")} />
       {desk ? <Manuscript desk={desk} show={show} styleCheck={() => void styleCheck().catch(warn)} /> :
-        loading ? <div className="empty">正在打开 Inkwell…</div> : book ? <Empty show={show} files={book.files.length} /> :
-          <div className="empty"><h2>Inkwell</h2><button className="primary" onClick={() => void open().catch(warn)}>打开项目文件夹</button></div>}
+        loading ? <div className="empty">正在打开 Inkwell…</div> : book ? <Empty show={show} files={book.files.length} showLeft={showLeft} openLeft={() => setPanes(p => ({ ...p, left: true }))} /> :
+          <div className="empty"><h2>Inkwell</h2><button type="button" className="primary" onClick={() => void open().catch(warn)}>打开项目文件夹</button></div>}
     </main>
-    {showRight && <Grip side="right" resize={right => setSizes({ ...sizes, right })} />}
+    {showRight && <Grip side="right" value={rightSize} min={rightMin} max={rightMax} resize={right => setSizes({ ...sizes, right })} />}
     {desk && <div className="right-pane" hidden={!showRight}>
       <Chat key={desk.key} desk={desk} settings={()=>show("knowledge")} changing={changing} reading={() => show(desk.book.studio && !desk.gate.open ? "queue" : "read")}
-        jump={jump} background={Array.from(background.current.values())}
+        jump={jump} background={parkedDesks}
         config={() => show("config")} rules={() => show("rules")}
-        connected={connected} connect={() => void connect().catch(warn)} />
+        connected={connected} connect={() => void connect().catch(warn)}
+        suggestionFeedback={suggestionFeedback} />
     </div>}
     <input hidden ref={input} type="file" accept=".docx" onChange={e => {
       const file = e.target.files?.[0]
@@ -467,14 +578,13 @@ function App() {
         setDialog("import")
       }).catch(warn)
     }} />
-    {(notice || desk?.notice) && <div className="toast" role="status">{notice || desk?.notice}
-      <Icon label="关闭提示" onClick={() => { setNotice(""); desk?.alert("") }}><X /></Icon></div>}
-    {dialog === "welcome" && <Welcome book={book} connected={connected} availableVersion={availableVersion} guided={step === 1} choose={start} issue={startIssue} busy={changing || loading} />}
+    <ToastStack notice={notice} deskNotice={deskNotice} onClearNotice={() => setNotice("")} onClearDeskNotice={() => desk?.alert("")} dialogKey={dialog} />
+    {dialog === "welcome" && <Welcome book={book} connected={connected} custom={custom} localOnly={localOnly} availableVersion={availableVersion} guided={step === 1} choose={start} issue={startIssue} busy={changing || loading} />}
     {dialog === "tutorial" && book && !loading && <Tutorial book={book} step={step} style={style} change={setStyle} dark={dark} theme={setDark}
       memoryMode={desk?.stats?.settings.mode ?? "light"} openMemoryMode={() => show("memoryMode")}
       connected={connected} custom={custom} settings={() => show("config")} rules={() => show("rules")} localOnly={localOnly}
       useCodex={() => configure()} offline={goOffline} previous={() => tutorial(step === 4 ? 3 : step === 3 ? 2 : 1)}
-      skip={() => tutorial(0)} next={() => {
+      defer={() => setDialog(undefined)} skip={() => tutorial(0)} next={() => {
         if (step < 4) { tutorial(step === 2 ? 3 : 4); return }
         tutorial(0)
         if (book.studio) show("queue")
@@ -486,12 +596,24 @@ function App() {
       show(!book && choice === "transfer" ? "welcome" : choice)
     }} />}
     {dialog === "novel" && <NewNovel create={(name, idea) => createBook("new-novel", { name, idea })} close={close} />}
-    {dialog === "transfer" && book && <TransferDialog book={book} desk={desk} busy={working || !!desk?.running || !!desk?.applying} close={close} />}
+    {dialog === "transfer" && book && <TransferDialog book={book} desk={desk} busy={working || !!desk?.running || !!desk?.applying} appCustom={custom} openConfig={() => setDialog("config")} close={close} />}
     {dialog==="memory"&&book&&<MemoryPanel book={book} desk={desk} connected={connected} close={close} settings={()=>show("knowledge")} open={m=>void revealSource(m).catch(warn)}/>}
-    {dialog==="knowledge"&&book&&<KnowledgeSettings book={book} desk={desk} connected={connected} close={close} memory={()=>show("memory")} openMode={()=>show("memoryMode")}/>} 
-    {dialog==="memoryMode"&&book&&<MemoryModeDialog book={book} desk={desk} close={close}/>} 
-    {dialog === "config" && <ProviderDialog initialTab={providerTab} knowledge={book?()=>show("knowledge"):undefined} close={close} custom={custom} connected={connected} busy={!!desk?.running || !!desk?.applying || working} writing={() => show("rules")}
+    {dialog==="knowledge"&&book&&<KnowledgeSettings book={book} desk={desk} connected={connected} initialTab={knowledgeTab} currentPath={desk?.path} close={()=>{setKnowledgeTab(undefined);close()}} memory={()=>show("memory")} openMode={()=>show("memoryMode")}/>}
+    {dialog==="memoryMode"&&book&&<MemoryModeDialog book={book} desk={desk} bookId={book.id} onOpenModels={()=>openKnowledge("本地模型")} close={close}/>}
+    {dialog === "config" && <ProviderDialog initialTab={providerTab} knowledge={book?()=>show("knowledge"):undefined} plugins={() => show("plugins")} close={close} custom={custom} connected={connected} busy={!!desk?.running || !!desk?.applying || working} writing={() => show("rules")}
       connect={connect} disconnect={disconnect} configure={configure} />}
+    {dialog === "plugins" && <PluginManager book={book} close={close} openPanel={openPluginPanel} onChanged={handlePluginsChanged} />}
+    {dialog === "pluginPanel" && activePluginId && (
+      <PluginPanel
+        pluginId={activePluginId}
+        fallbackTitle={activePlugin?.manifest.ui?.panelTitle || activePlugin?.manifest.name}
+        projectId={book?.id}
+        projectName={book?.name}
+        theme={dark ? "dark" : "light"}
+        close={close}
+        notify={setNotice}
+      />
+    )}
     {(dialog === "create" || dialog === "import") && book &&
       <CreateDialog initial={seeding} close={close} book={book} mode={mode} imported={dialog === "import" ? imported : undefined} submit={create}
         smart={imported ? () => { setImportSeed({ sources: [{ name: imported.name + ".docx", text: imported.content }] }); setDialog("bring") } : undefined} />}
@@ -519,11 +641,11 @@ function App() {
     {dialog === "review" && desk && <ReviewDialog desk={desk} close={close} />}
     {dialog === "report" && <Modal title="剧本文风检查" close={close}><div className="reading">{report}</div></Modal>}
     {dialog === "tools" && desk && <Modal title="正文格式" close={close}>
-      <div className="format-more">{Object.entries({ bold: "加粗 ⌘B", italic: "斜体 ⌘I", underline: "下划线 ⌘U", strike: "删除线", highlight: "高亮", quote: "引用段落", unordered: "项目列表", ordered: "编号列表", rule: "分隔线", clear: "清除整段格式" }).map(([id, label]) =>
-        <button key={id} onClick={() => { close(); format(desk.view, id as Format) }}>{label}</button>)}</div>
+      <div className="format-more">{Object.entries({ bold: `加粗 ${shortcut("⌘B")}`, italic: `斜体 ${shortcut("⌘I")}`, underline: `下划线 ${shortcut("⌘U")}`, strike: "删除线", highlight: "高亮", quote: "引用段落", unordered: "项目列表", ordered: "编号列表", rule: "分隔线", clear: "清除整段格式" }).map(([id, label]) =>
+        <button type="button" key={id} onClick={() => { close(); requestAnimationFrame(() => format(desk.view, id as Format)) }}>{label}</button>)}</div>
       <p className="hint">这些操作会改变 Markdown。下划线和高亮使用内嵌标记。字号、字体等阅读偏好在 Aa 中调整。</p>
     </Modal>}
-    {dialog === "type" && <Typography value={style} change={setStyle} close={close} />}
+    {dialog === "type" && <Typography value={style} change={setStyle} close={close} mode={mode} />}
   </div>
 }
 

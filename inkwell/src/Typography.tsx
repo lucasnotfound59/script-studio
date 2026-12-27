@@ -1,3 +1,5 @@
+import { useState } from "react"
+import type { Mode } from "../shared/types.ts"
 import { Modal } from "./ui.tsx"
 
 export const fonts = {
@@ -17,11 +19,16 @@ export const initialType = {
   weight: 400, gap: 0.92, align: "left" as "left" | "justify", indent: false
 }
 
-export function Typography({ value, change, close }: { value: typeof initialType; change: (style: typeof initialType) => void; close: () => void }) {
+export function Typography({ value, change, close, mode }: { value: typeof initialType; change: (style: typeof initialType) => void; close: () => void; mode?: Mode }) {
+  const [saved] = useState(value)
+  const script = mode === "script"
+  const cancel = () => { change(saved); close() }
+  const indent = !script && value.indent ? "2em" : ""
   return <Modal title="正文排版" close={close}>
     <div className="type-sample" style={{ fontFamily: fonts[value.font]?.face, fontSize: value.size, fontWeight: value.weight,
-      lineHeight: value.height, letterSpacing: value.tracking + "em", textIndent: value.indent ? "2em" : "" }}>
-      天色渐亮，纸上的墨迹已经干了。<br />Inkwell · 0123456789
+      lineHeight: value.height, letterSpacing: value.tracking + "em", textAlign: value.align }}>
+      <p style={{ margin: 0, marginBottom: value.gap + "em", textIndent: indent }}>天色渐亮，纸上的墨迹已经干了。</p>
+      <p style={{ margin: 0, textIndent: indent }}>风穿过窗缝，翻动了昨晚停下的那一页。Inkwell · 0123456789</p>
     </div>
     <div className="dual">
       <label className="field">正文字体<select value={value.font} onChange={e => change({ ...value, font: e.target.value as keyof typeof fonts })}>
@@ -37,11 +44,17 @@ export function Typography({ value, change, close }: { value: typeof initialType
             onChange={e => change({ ...value, [key]: +e.target.value })} />
           <span>{value[key]} {unit}</span></label>)}
     <div className="row type-options">
-      <label className="check"><input type="checkbox" checked={value.indent} onChange={e => change({ ...value, indent: e.target.checked })} />小说首行缩进</label>
+      <label className="check" title={script ? "剧本模式不使用首行缩进" : undefined}>
+        <input type="checkbox" disabled={script} checked={value.indent} onChange={e => change({ ...value, indent: e.target.checked })} />
+        <span>小说首行缩进{script && <small>（剧本模式不适用）</small>}</span>
+      </label>
       <label className="check"><input type="checkbox" checked={value.align === "justify"} onChange={e => change({ ...value, align: e.target.checked ? "justify" : "left" })} />两端对齐</label>
     </div>
     <p className="hint">使用本机字体，缺少时自动回退。只改变阅读排版，不改动 Markdown 源文件。</p>
-    <div className="buttons"><button className="quiet" onClick={() => change(initialType)}>恢复默认</button>
-      <button className="primary" onClick={close}>完成</button></div>
+    <div className="buttons">
+      <button type="button" className="quiet" onClick={() => change(initialType)}>恢复默认</button>
+      <button type="button" className="quiet push" onClick={cancel}>取消</button>
+      <button type="button" className="primary" onClick={close}>完成</button>
+    </div>
   </Modal>
 }

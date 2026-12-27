@@ -1,6 +1,6 @@
 /* The same paper, ink and review colors are used in the document and its revision history. */
 .editor .cm-editor .cm-content {
-  width: min(82%, var(--measure)); letter-spacing: var(--tracking); font-weight: var(--weight); text-align: var(--body-align);
+  letter-spacing: var(--tracking); font-weight: var(--weight); text-align: var(--body-align);
 }
 .editor .cm-editor .cm-line:has(> br:only-child) { line-height: var(--para-gap); }
 .editor .cm-editor .cm-line:not(.heading,.quotation,.list-item):not(:has(> br:only-child)) { text-indent: var(--indent); }
@@ -11,20 +11,33 @@
 .editor .highlight { background: var(--caution); }
 .editor .quotation { padding-left: .9em; border-left: 2px solid var(--strong-line); color: var(--muted); }
 .toolbar .format-select select { max-width: 95px; }
-.review-btn { gap: 6px; height: 31px; padding-inline: 7px; font-size: 13px; }
+.review-btn { gap: 6px; height: 31px; padding-inline: 7px; font-size: 13px; flex-shrink: 0; }
 main { container-type: inline-size; }
-@container (max-width: 650px) {
-  .toolbar { gap: 0; padding: 0 8px; }
+@container (max-width: 760px) {
+  .toolbar { padding: 0 10px; gap: 1px; }
   .toolbar .divider { margin-inline: 3px; }
-  .review-btn span { display: none; }
-  .editor .cm-editor .cm-content { width: min(86%, var(--measure)); }
+  .toolbar-mode { min-width: 0; padding: 4px 7px; gap: 5px; }
+  .toolbar-mode small { display: none; }
 }
-@container (max-width: 505px) {
+@container (max-width: 600px) {
+  .toolbar { padding: 0 7px; gap: 0; }
+  .toolbar .divider { margin-inline: 2px; }
+  .toolbar-mode > svg { display: none; }
+  .review-btn span { display: none; }
+  .review-btn { width: 31px; padding: 0; justify-content: center; }
+  .editor .cm-editor .cm-content { width: min(86%, var(--measure)); padding-top: 37px; }
+}
+@container (max-width: 500px) {
+  .toolbar { padding: 0 5px; }
   .toolbar .optional-format, .toolbar .divider { display: none; }
-  .toolbar .icon { width: 27px; }
-  .toolbar .format-select select { max-width: 70px; padding-left: 4px; }
-  .toolbar .format-select svg { right: 3px; }
-  .toolbar .review-btn { padding: 3px; }
+  .toolbar .icon, .toolbar .review-btn { width: 26px; height: 26px; }
+  .toolbar .format-select select { max-width: 64px; padding: 4px 15px 4px 4px; font-size: 12px; }
+  .toolbar .format-select svg { right: 2px; width: 11px; }
+  .toolbar-mode { padding: 3px 6px; gap: 4px; }
+  .toolbar-mode strong { font-size: 11px; }
+}
+@container (max-width: 415px) {
+  .toolbar-mode > span:nth-child(2) { display: none; }
 }
 .library .library-bottom { padding-block: 6px; }
 .library-bottom > button { height: 32px; }
@@ -58,7 +71,7 @@ main { container-type: inline-size; }
 .field textarea, .prompt-text, .constraints input {
   background: var(--field); padding: 10px 13px; border-radius: 7px; border: 1px solid var(--strong-line); line-height: 1.8; resize: vertical;
 }
-.field textarea:focus, .prompt-text:focus { outline: 1px solid var(--accent); }
+.field textarea:focus-visible, .prompt-text:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .prompt-text { width: 100%; height: clamp(175px, 34vh, 460px); }
 .writing-link { width: 100%; border: 1px solid var(--line); font-size: 14px; padding: 12px; margin-bottom: 14px; color: var(--accent); }
 .writing-link span { font-size: 19px; }
@@ -82,6 +95,7 @@ dialog.wide { width: min(920px, 94vw); }
 .flow-message { background: var(--active); color: var(--accent-ink); }
 .stage-line { display: flex; gap: 0; align-items: center; margin: 5px 0 18px; }
 .stage-line span { color: var(--muted); text-align: center; font-size: 12px; flex: 1; padding: 5px 1px 10px; border-bottom: 2px solid var(--line); }
+.stage-line span.done { color: var(--accent-ink); border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
 .stage-line span.on { color: var(--accent); font-weight: 600; border-color: var(--accent); }
 .flow-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; max-height: 40vh; overflow: auto; margin: 10px 0 15px; }
 .flow-grid > div { min-width: 0; }
@@ -111,6 +125,10 @@ dialog.wide { width: min(920px, 94vw); }
 .fold { display: flex; width: 100%; justify-content: center; color: var(--muted); background: var(--aside); font-size: 11px; padding-block: 5px; }
 .compare-select { display: grid; grid-template-columns: minmax(0,1fr) 16px minmax(0,1fr); align-items: center; gap: 9px; }
 .compare-select .field, .compare-select select { min-width: 0; }
+@media (max-width: 680px) {
+  .compare-select { grid-template-columns: 1fr; }
+  .compare-select > svg { transform: rotate(90deg); justify-self: center; }
+}
 .all-reviews { max-height: 54vh; overflow: auto; }
 .all-reviews section { padding: 9px 0 16px; border-bottom: 1px solid var(--line); }
 .all-reviews .row { margin-bottom: 6px; gap: 7px; }
@@ -139,4 +157,17 @@ dialog.wide { width: min(920px, 94vw); }
   .library .library-bottom > button { height: 29px; }
   .library .library-bottom .bottom-row { margin-top: 4px; padding-top: 4px; }
   .workbench { --bar: 54px; }
+}
+@media (max-height: 700px) {
+  .library .brand { height: 46px; }
+  .library .book { min-height: 36px; padding-block: 4px; margin-block: 2px 4px; }
+  .library .segment button { height: 26px; }
+  .library .studio-link { padding-block: 4px; margin-top: 3px; }
+  .library .library-search { height: 29px; margin-top: 4px; }
+  .library .file-group { margin-bottom: 8px; }
+  .library .file-row { height: 31px; }
+  .library .library-bottom { padding-block: 4px 5px; }
+  .library .library-bottom > button { height: 26px; font-size: 12px; gap: 8px; }
+  .library .library-bottom .bottom-row { margin-top: 3px; padding-top: 3px; }
+  .library .library-bottom .bottom-row > button:first-child { height: 26px; font-size: 12px; }
 }

@@ -1,7 +1,7 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { z } from "zod"
-import { hash, type Book } from "./files.ts"
+import { atomic, hash, type Book } from "./files.ts"
 
 const schema = z.strictObject({
   project: z.string().max(100),
@@ -17,6 +17,8 @@ const schema = z.strictObject({
   includeText: z.literal(false).optional()
 })
 
+type StoredFeedback = { entry?: string; conversation?: string; [key: string]: unknown }
+
 export function saveFeedback(book: Book, data: unknown) {
   const value = schema.parse(data)
   const folder = join(book.root, ".inkwell")
@@ -28,7 +30,12 @@ export function saveFeedback(book: Book, data: unknown) {
     promptHash: hash(value.entry + "\0" + value.conversation),
     at: Date.now()
   }
-  appendFileSync(path, JSON.stringify(record) + "\n", { mode: 0o600 })
+  const existing: StoredFeedback[] = existsSync(path)
+    ? readFileSync(path, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line) as StoredFeedback)
+    : []
+  const next = existing.filter(row => !(row.entry === value.entry && row.conversation === value.conversation))
+  next.push(record)
+  atomic(path, next.map(row => JSON.stringify(row)).join("\n") + "\n")
   return { saved: true, at: record.at }
 }
 

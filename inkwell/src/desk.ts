@@ -4,11 +4,13 @@ import { type ChangeDesc, type Transaction } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
 import { isolateHistory } from "@codemirror/commands"
 import { api, ApiError, stream, errorText } from "./api.ts"
+import { emitPluginEvent, hasSubscribedPlugin, isSha256Hex, sha256Hex } from "./plugins.ts"
 import { aiAction, makeEditor, markReviews, setLocked } from "./editor.ts"
 import { AutoSave, channelStore, type Conversation } from "./storage.ts"
 import { applicable, move, reconcile } from "../shared/edits.ts"
 import {
-  hanCount, type ChatEntry, type Destination, type Transfer, type DocumentData, type Frame, type Mode,
+  hanCount, maxContext, type AuditableContextPart, type ChatEntry, type ContextSummary,
+  type Destination, type Transfer, type DocumentData, type Frame, type Mode,
   type Policy, type Project, type RequestBody
 } from "../shared/types.ts"
 
@@ -26,10 +28,37 @@ export class Desk {
   deferred=false
   private choices=new Map<string,ContextChoice>()
   private bundles=new Map<string,ContextBundle>()
+  private previewMeta=new Map<string,{text:string;refs:string;excerpts:string;draft:string;selection:string}>()
+  private selectionSignature(){
+    const {from,to}=this.view.state.selection.main
+    return this.selectionShared && to>from ? from+":"+to : "0:0"
+  }
   get choice(){return this.choices.get(this.conversation)??{}}
   get lastBundle(){return this.bundles.get(this.conversation)}
+  get previewStale(){
+    const c=this.choice
+    if(!c.preview)return false
+    const meta=this.previewMeta.get(this.conversation)
+    if(!meta)return true
+    return meta.text!==this.file.text ||
+      meta.refs!==JSON.stringify(this.refs) ||
+      meta.excerpts!==JSON.stringify(this.session.excerpts??{}) ||
+      meta.draft!==this.session.draft ||
+      meta.selection!==this.selectionSignature()
+  }
   setChoice(value:ContextChoice){
     this.choices.set(this.conversation,value)
+    if(value.preview){
+      this.previewMeta.set(this.conversation,{
+        text:this.file.text,
+        refs:JSON.stringify(this.refs),
+        excerpts:JSON.stringify(this.session.excerpts??{}),
+        draft:this.session.draft,
+        selection:this.selectionSignature()
+      })
+    } else {
+      this.previewMeta.delete(this.conversation)
+    }
     this.refresh()
   }
   async memoryStatus(){
@@ -60,6 +89,9 @@ export class Desk {
   private checkTimer: number
   private checking = false
   private queue: Promise<void> = Promise.resolve()
+  private docVersion = 0
+  private lastEditedParagraph?: { from: number; to: number }
+  private paragraphLeaveTimer?: number
   ready = false
 
   constructor(book: Project, data: DocumentData, mode: Mode, gate: Gate, custom?: Destination) {
@@ -157,7 +189,7 @@ export class Desk {
     const previous = this.gate
     try {
       const info = await api<Gate>("gate", this.file.ref)
-      if (this.gate === previous && (info.identity !== previous.identity || this.file.gateStale)) this.updateGate(info)
+      if (this.gate === previous && (info.identity !== previous.identity || info.creativity !== previous.creativity || this.file.gateStale)) this.updateGate(info)
     } catch (error) {
       if (!(error instanceof ApiError && error.status === 0)) this.alert(errorText(error))
     } finally { this.checking = false }
@@ -233,9 +265,31 @@ export class Desk {
     this.refresh()
   }
   rename(name: string, role: string) {
-    if (this.job) return
-    this.session.name = name
-    this.session.role = role
+    this.renameById(this.selectedId, name, role)
+  }
+  renameById(id: string, name: string, role: string) {
+    const target = this.sessions.find(s => s.id === id)
+    if (!target || this.isRunning(id)) return
+    target.name = name
+    target.role = role
+    this.persist()
+    this.refresh()
+  }
+  deleteChat(id: string) {
+    if (this.isRunning(id)) return
+    const index = this.sessions.findIndex(s => s.id === id)
+    if (index < 0) return
+    this.sessions.splice(index, 1)
+    this.choices.delete(id)
+    this.bundles.delete(id)
+    this.previewMeta.delete(id)
+    if (!this.sessions.length) {
+      this.resetSessions()
+    } else if (this.selectedId === id) {
+      this.selectedId = this.sessions[Math.max(0, index - 1)].id
+      this.session.unread = false
+    }
+    this.paint()
     this.persist()
     this.refresh()
   }
@@ -245,6 +299,7 @@ export class Desk {
     this.custom = config
     this.choices.clear()
     this.bundles.clear()
+    this.previewMeta.clear()
     this.ready = false
     this.resetSessions()
     this.paint()
@@ -255,10 +310,40 @@ export class Desk {
     this.closed = true
     openDesks.delete(this)
     clearInterval(this.checkTimer)
+    clearTimeout(this.paragraphLeaveTimer)
     for (const job of this.jobs.values()) job.controller.abort()
     this.persist()
     this.file.close()
     this.view.destroy()
+  }
+  private async resolveDocHash(text: string): Promise<string> {
+    if (!this.file.dirty && isSha256Hex(this.file.disk.hash)) return this.file.disk.hash
+    return sha256Hex(text)
+  }
+  private scheduleParagraphCheckpoint(from: number, to: number) {
+    clearTimeout(this.paragraphLeaveTimer)
+    if (!hasSubscribedPlugin(this.book.id)) return
+    const projectId = this.book.id
+    const path = this.path
+    this.paragraphLeaveTimer = window.setTimeout(() => {
+      if (this.closed || !hasSubscribedPlugin(projectId)) return
+      const text = this.file.text
+      const clampedFrom = Math.max(0, Math.min(from, text.length))
+      const clampedTo = Math.max(clampedFrom, Math.min(to, text.length))
+      void this.resolveDocHash(text).then(hash => emitPluginEvent(projectId, {
+        type: "document.checkpoint",
+        at: Date.now(),
+        projectId,
+        path,
+        hash,
+        text,
+        reason: "paragraph_leave",
+        paragraphFrom: clampedFrom,
+        paragraphTo: clampedTo
+      })).catch(() => {
+        // Plugin checkpoint failures must never disrupt editing.
+      })
+    }, 900)
   }
   private paint() {
     if (this.painting || this.closed) return
@@ -273,7 +358,17 @@ export class Desk {
   }
 
   private change(tr: Transaction) {
+    if (tr.selection) {
+      const prev = tr.startState.selection.main
+      const next = tr.newSelection.main
+      if (next.empty || prev.from !== next.from || prev.to !== next.to) {
+        this.selectionShared = false
+      }
+    } else if (tr.docChanged && tr.newSelection.main.empty) {
+      this.selectionShared = false
+    }
     if (tr.docChanged) {
+      this.docVersion++
       const action = tr.effects.find(e => e.is(aiAction))?.value
       const target = this.reviews.find(r => r.id === action?.id)
       const owner = target && this.owner(target.id)
@@ -293,24 +388,75 @@ export class Desk {
         patches.push({ from: start, to: start + to - from, insert: inserted.toString() })
         this.count += hanCount(inserted.toString()) - hanCount(tr.startState.sliceDoc(from, to))
       })
-      this.file.change(tr.newDoc.toString(), by, patches)
+      const newDocText = tr.newDoc.toString()
+      this.file.change(newDocText, by, patches)
       for (const job of this.jobs.values()) job.changes.push(tr.changes.desc)
+      const shouldEmit = hasSubscribedPlugin(this.book.id, "suggestion")
+      const shouldTrackParagraph = hasSubscribedPlugin(this.book.id, "document")
+      const decidedEvents: Array<Parameters<typeof emitPluginEvent>[1]> = []
       for (const m of this.entries) {
         if (!m.reviews.length) continue
         m.reviews = m.reviews.map(r => {
           if (action && action.id === r.id) {
             const from = tr.changes.mapPos(r.from, -1)
             const to = Math.min(from + (action.accepted ? r.replacement : r.original).length, tr.newDoc.length)
-            return { ...r, state: action.accepted ? "accepted" : "undone", from, to,
+            const updated = { ...r, state: action.accepted ? ("accepted" as const) : ("undone" as const), from, to,
               paragraphFrom: tr.newDoc.lineAt(from).from, paragraphTo: tr.newDoc.lineAt(to).to }
+            if (shouldEmit) {
+              const decision = tr.isUserEvent("redo") ? "redone" : action.accepted ? "accepted" : "undone"
+              decidedEvents.push({
+                type: "suggestion.decided",
+                at: Date.now(),
+                projectId: this.book.id,
+                path: this.path,
+                suggestionId: r.id,
+                decision,
+                beforeText: action.accepted ? r.original : r.replacement,
+                afterText: action.accepted ? r.replacement : r.original,
+                from,
+                to,
+                paragraphFrom: updated.paragraphFrom,
+                paragraphTo: updated.paragraphTo,
+                ...(isSha256Hex(this.file.disk.hash) && !this.file.dirty ? { hash: this.file.disk.hash } : {})
+              })
+            }
+            return updated
           }
-          return move(r, tr.changes, !!target && target.version === r.version)
+          const moved = move(r, tr.changes, !!target && target.version === r.version)
+          if (shouldEmit && r.state === "pending" && moved.state === "conflict") {
+            decidedEvents.push({
+              type: "suggestion.decided",
+              at: Date.now(),
+              projectId: this.book.id,
+              path: this.path,
+              suggestionId: r.id,
+              decision: "conflict",
+              from: moved.from,
+              to: moved.to,
+              paragraphFrom: moved.paragraphFrom,
+              paragraphTo: moved.paragraphTo
+            })
+          }
+          return moved
         })
+      }
+      for (const evt of decidedEvents) void emitPluginEvent(this.book.id, evt)
+      if (!action && !this.restoreAction && shouldTrackParagraph) {
+        const line = tr.newDoc.lineAt(Math.min(tr.newSelection.main.head, tr.newDoc.length))
+        this.lastEditedParagraph = { from: line.from, to: line.to }
       }
       if (this.reviews.length) {
         this.paint()
         clearTimeout(this.persistTimer)
         this.persistTimer = window.setTimeout(() => this.persist(), 1400)
+      }
+    } else if (tr.selection && this.lastEditedParagraph && hasSubscribedPlugin(this.book.id, "document")) {
+      const head = tr.newSelection.main.head
+      const line = tr.newDoc.lineAt(Math.min(head, tr.newDoc.length))
+      if (line.from > this.lastEditedParagraph.to || line.to < this.lastEditedParagraph.from) {
+        const leftParagraph = this.lastEditedParagraph
+        this.lastEditedParagraph = undefined
+        this.scheduleParagraphCheckpoint(leftParagraph.from, leftParagraph.to)
       }
     }
     this.refresh()
@@ -322,15 +468,73 @@ export class Desk {
   }
   reject(id: string) {
     const r = this.reviews.find(r => r.id === id)
-    if (!r || !["pending", "conflict", "invalid"].includes(r.state)) return
+    if (!r || r.state !== "pending") return
     r.state = "rejected"
     const entry=this.entries.find(m=>m.reviews.includes(r))
     void api("memory",{...this.file.ref,action:"event",event:{before:r.original,after:r.replacement,action:"拒绝建议",
       from:Math.max(0,r.from),provider:this.route,model:entry?.model,channel:entry?.channel,request:entry?.prompt,
       proposal:r.id,reason:entry?.reply.slice(0,4000)}}).catch(error=>this.alert("已拒绝建议，记忆记录失败。"+errorText(error)))
+    if (hasSubscribedPlugin(this.book.id, "suggestion")) {
+      void emitPluginEvent(this.book.id, {
+        type: "suggestion.decided",
+        at: Date.now(),
+        projectId: this.book.id,
+        path: this.path,
+        suggestionId: r.id,
+        decision: "rejected",
+        beforeText: r.original,
+        afterText: r.replacement,
+        from: Math.max(0, r.from),
+        to: Math.max(0, r.to),
+        paragraphFrom: Math.max(0, r.paragraphFrom),
+        paragraphTo: Math.max(0, r.paragraphTo),
+        ...(isSha256Hex(this.file.disk.hash) && !this.file.dirty ? { hash: this.file.disk.hash } : {})
+      })
+    }
     this.paint()
     this.persist()
     this.refresh()
+  }
+  dismiss(id: string) {
+    const r = this.reviews.find(r => r.id === id)
+    if (!r || !["conflict", "invalid"].includes(r.state)) return
+    const wasConflict = r.state === "conflict"
+    const priorNote = r.note
+    r.state = "rejected"
+    r.note = r.note || (wasConflict ? "已保留当前版本" : "已收起")
+    if (hasSubscribedPlugin(this.book.id, "suggestion")) {
+      void emitPluginEvent(this.book.id, {
+        type: "suggestion.decided",
+        at: Date.now(),
+        projectId: this.book.id,
+        path: this.path,
+        suggestionId: r.id,
+        decision: "dismissed",
+        reason: priorNote || (wasConflict ? "conflict" : "invalid"),
+        from: Math.max(0, r.from),
+        to: Math.max(0, r.to),
+        paragraphFrom: Math.max(0, r.paragraphFrom),
+        paragraphTo: Math.max(0, r.paragraphTo)
+      })
+    }
+    this.paint()
+    this.persist()
+    this.refresh()
+  }
+  rejectAll(entryId: string) {
+    const entry = this.entries.find(m => m.id === entryId)
+    if (!entry) return
+    const pending = entry.reviews.filter(r => r.state === "pending")
+    for (const r of pending) this.reject(r.id)
+  }
+  async acceptAll(entryId: string) {
+    const entry = this.entries.find(m => m.id === entryId)
+    if (!entry || this.readOnly || this.file.conflict) return
+    const ids = entry.reviews.filter(r => r.state === "pending").map(r => r.id)
+    for (const id of ids) {
+      if (this.closed || this.file.conflict) break
+      await this.accept(id)
+    }
   }
   private async snapshotStable(reason: string) {
     // The writer may continue typing while fsync runs. Repeat for the newest
@@ -376,6 +580,21 @@ export class Desk {
         if (proposal?.state === "pending") {
           proposal.state = "invalid"
           proposal.note = "写作依据已有变化，请重新生成建议。"
+          if (hasSubscribedPlugin(this.book.id, "suggestion")) {
+            void emitPluginEvent(this.book.id, {
+              type: "suggestion.decided",
+              at: Date.now(),
+              projectId: this.book.id,
+              path: this.path,
+              suggestionId: proposal.id,
+              decision: "invalid",
+              reason: proposal.note,
+              from: Math.max(0, proposal.from),
+              to: Math.max(0, proposal.to),
+              paragraphFrom: Math.max(0, proposal.paragraphFrom),
+              paragraphTo: Math.max(0, proposal.paragraphTo)
+            })
+          }
           this.paint()
           this.persist()
         }
@@ -387,6 +606,21 @@ export class Desk {
       if (!review || review.state !== "pending") return
       if (this.file.conflict || this.file.text !== text || !applicable(review, text)) {
         review.state = "conflict"
+        if (hasSubscribedPlugin(this.book.id, "suggestion")) {
+          void emitPluginEvent(this.book.id, {
+            type: "suggestion.decided",
+            at: Date.now(),
+            projectId: this.book.id,
+            path: this.path,
+            suggestionId: review.id,
+            decision: "conflict",
+            reason: "应用前检测到正文变化或冲突。",
+            from: Math.max(0, review.from),
+            to: Math.max(0, review.to),
+            paragraphFrom: Math.max(0, review.paragraphFrom),
+            paragraphTo: Math.max(0, review.paragraphTo)
+          })
+        }
         this.paint()
         this.persist()
         return
@@ -414,13 +648,25 @@ export class Desk {
       annotations: isolateHistory.of("full"), selection: { anchor: 0 }, scrollIntoView: true
     })
   }
-  async restore(text: string) {
+  async restore(text: string, source?: { sourceType: "revision" | "snapshot" | "draft"; sourceId?: string }) {
     if (this.readOnly || this.applying || this.running) throw new Error("请在请求结束后恢复可编辑的文稿。")
     const current = await this.snapshotStable("恢复前")
     if (current !== this.file.text) throw new Error("刚发生了编辑，请重新确认。")
     this.restoreAction = "版本恢复"
     try { this.replace(text) } finally { this.restoreAction = "" }
     if (!await this.file.flush()) throw new Error(this.file.error || "未能保存恢复版本。")
+    if (hasSubscribedPlugin(this.book.id)) {
+      void emitPluginEvent(this.book.id, {
+        type: "document.restored",
+        at: Date.now(),
+        projectId: this.book.id,
+        path: this.path,
+        beforeText: current,
+        afterText: text,
+        sourceType: source?.sourceType ?? "snapshot",
+        sourceId: source?.sourceId
+      })
+    }
   }
 
   stop() {
@@ -429,7 +675,7 @@ export class Desk {
   private request(prompt:string,policy:Policy,choice:ContextChoice,preview:boolean){
     const session=this.session
     const {from,to,head}=this.view.state.selection.main
-    const share = this.selectionShared || (to > from && /选中|选区|这段|该段|此段|这句|此句|段落/.test(prompt))
+    const share = this.selectionShared && to > from
     const frame:Frame={text:this.view.state.doc.toString(),selection:share?{from,to}:{from:0,to:0},version:crypto.randomUUID().slice(0,8)}
     const last=session.log.filter(m=>!m.error&&!m.stopped&&!m.inFlight&&!m.stale&&m.identity===this.gate.identity&&(m.role||"")===session.role).at(-1)
     const turns:HistoryTurn[]=session.log.filter(m=>!m.error&&!m.stopped&&!m.inFlight&&!m.stale&&m.identity===this.gate.identity&&
@@ -456,13 +702,55 @@ export class Desk {
     const {req}=this.request(prompt,this.policy,choice,true)
     return api<ContextBundle>("memory",{project:this.book.id,action:"context",ask:req})
   }
+  private summarizeBundle(bundle: ContextBundle): ContextSummary {
+    const parts = (bundle.parts as AuditableContextPart[]).map(p => ({
+      id: p.id,
+      label: p.label,
+      name: p.name,
+      path: p.path,
+      tokens: p.tokens,
+      chars: p.text.length,
+      required: p.required,
+      reason: p.reason,
+      excluded: p.excluded,
+      excludeReason: p.excludeReason
+    }))
+    const chars = parts.reduce((n, p) => n + (p.excluded ? 0 : p.chars), 0)
+    return {
+      stamp: bundle.stamp,
+      tokens: bundle.tokens,
+      budget: bundle.budget,
+      chars,
+      maxChars: maxContext,
+      viewpoint: bundle.viewpoint,
+      task: bundle.task,
+      elapsed: bundle.elapsed,
+      requests: bundle.requests,
+      warnings: [...bundle.warnings],
+      parts,
+      savedAt: Date.now()
+    }
+  }
+  async refreshAndResend(entry: ChatEntry) {
+    if (!this.ready || this.job || this.applying || this.closed || !this.gate.open) return
+    const nextChoice: ContextChoice = { ...this.choice, preview: undefined, allowBatch: undefined }
+    try {
+      const fresh = await this.previewContext(entry.prompt, nextChoice)
+      this.choices.set(this.conversation, { ...nextChoice, preview: fresh.stamp, allowBatch: fresh.requests <= 1 ? undefined : true })
+      this.previewMeta.delete(this.conversation)
+      await this.submit(entry.prompt, entry.policy)
+    } catch (error) {
+      this.alert("刷新上下文失败：" + errorText(error))
+    }
+  }
   async submit(prompt: string, policy = this.policy) {
     if (!prompt.trim() || !this.ready || this.job || this.applying || this.closed || !this.gate.open) return
     const session = this.session
     const {req,frame}=this.request(prompt,policy,this.choice,false)
+    const providerLabel = this.route === "antigravity" ? (this.custom?.model || "Gemini") : this.custom ? this.custom.model : "Codex"
     const job: Job = { frame, changes: [], controller: new AbortController(), status: "准备发送…", preview: "" }
     this.jobs.set(session.id, job)
-    const entry: ChatEntry = { id: crypto.randomUUID(), prompt, reply: "", policy: req.policy, refs: req.refs, reviews: [] }
+    const entry: ChatEntry = { id: crypto.randomUUID(), prompt, reply: "", policy: req.policy, refs: req.refs, reviews: [], provider: providerLabel }
     entry.role = session.role
     entry.sentAt = session.updated = Date.now()
     entry.inFlight = true
@@ -492,9 +780,12 @@ export class Desk {
             entry.currentHash=b.currentHash
             entry.memoryProfile=b.profile
             entry.contextWarnings=b.warnings.slice(0,5)
+            entry.contextSummary=this.summarizeBundle(b)
             entry.continuity=b.continuity
             entry.refs=[...new Set([...event.docs,...b.trace.map(s=>s.path)])]
-            this.choices.delete(session.id)
+            const prev=this.choices.get(session.id)
+            if(prev)this.choices.set(session.id,{...prev,preview:undefined,allowBatch:undefined})
+            this.previewMeta.delete(session.id)
           }
         }
         if (event.type === "status") job.status = event.message
@@ -511,6 +802,53 @@ export class Desk {
       entry.model = response.model
       if (req.policy !== "advice") {
         entry.reviews = reconcile(frame, response.answer, job.changes, this.file.text)
+        if (entry.reviews.length > 0 && hasSubscribedPlugin(this.book.id, "suggestion")) {
+          const currentText = this.file.text
+          const projectId = this.book.id
+          const path = this.path
+          const documentVersion = this.docVersion
+          const baseHashPromise = isSha256Hex(entry.currentHash)
+            ? Promise.resolve(entry.currentHash)
+            : isSha256Hex(this.file.disk.hash) && !this.file.dirty
+              ? Promise.resolve(this.file.disk.hash)
+              : sha256Hex(frame.text)
+          const reviewsSnapshot = entry.reviews.map(r => {
+            const from = Math.max(0, Math.min(r.from, currentText.length))
+            const to = Math.max(from, Math.min(r.to, currentText.length))
+            return {
+              id: r.id,
+              line: Math.max(0, r.line),
+              original: r.original,
+              replacement: r.replacement,
+              from,
+              to,
+              paragraphFrom: Math.max(0, Math.min(r.paragraphFrom, currentText.length)),
+              paragraphTo: Math.max(0, Math.min(r.paragraphTo, currentText.length)),
+              state: r.state,
+              note: r.note,
+              contextBefore: currentText.slice(Math.max(0, from - 300), from),
+              contextAfter: currentText.slice(to, Math.min(currentText.length, to + 300))
+            }
+          })
+          void baseHashPromise.then(baseHash => emitPluginEvent(projectId, {
+            type: "suggestion.proposed",
+            at: Date.now(),
+            projectId,
+            path,
+            baseHash,
+            documentVersion,
+            conversationId: session.id,
+            entryId: entry.id,
+            provider: this.route,
+            model: entry.model,
+            policy: req.policy,
+            prompt,
+            reply: entry.reply,
+            reviews: reviewsSnapshot
+          })).catch(() => {
+            // Plugin event failures must never disrupt chat/review flow.
+          })
+        }
         this.paint()
         this.persist()
         this.refresh()
@@ -529,6 +867,12 @@ export class Desk {
       } else {
         entry.error = true
         entry.reply = errorText(error)
+        if ((error instanceof ApiError && error.status === 409) || /预览后正文或引用已变化|刷新「本次上下文」/.test(entry.reply)) {
+          entry.stampError = true
+          const prev = this.choices.get(session.id)
+          if (prev) this.choices.set(session.id, { ...prev, preview: undefined, allowBatch: undefined })
+          this.previewMeta.delete(session.id)
+        }
       }
     } finally {
       this.jobs.delete(session.id)

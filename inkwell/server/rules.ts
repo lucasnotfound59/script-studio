@@ -54,7 +54,8 @@ export function saveSettings(book: Book, data: Record<string, unknown>) {
 }
 
 function digestGate(value: Omit<Gate, "identity">): Gate {
-  const { docs, ...rest } = value
+  const { docs, creativity: _c, ...rest } = value
+  void _c
   return { ...value, identity: hash(JSON.stringify([rest, docs.map(d => [d.path, d.hash])])) }
 }
 

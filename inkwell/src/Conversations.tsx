@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { ArrowRight, Check, MessageCircle, PencilLine, Plus } from "lucide-react"
+import { ArrowRight, Check, MessageCircle, PencilLine, Plus, Trash2 } from "lucide-react"
 import { title } from "../shared/types.ts"
 import { Buttons, Icon, Modal } from "./ui.tsx"
 import { chatDirectory, type Conversation } from "./storage.ts"
@@ -19,33 +19,55 @@ export function Conversations({ desk, create, close, jump, background }: {
   jump: (path: string, id: string) => void; background: Desk[]
 }) {
   const [screen, setScreen] = useState<"list" | "edit" | "create">(create ? "create" : "list")
+  const [editingId, setEditingId] = useState("")
   const [name, setName] = useState("")
   const [role, setRole] = useState("")
   const [others, setOthers] = useState<Other[]>([])
+  const [otherServiceCount, setOtherServiceCount] = useState(0)
   const [error, setError] = useState("")
   useEffect(() => {
     let current = true
     void chatDirectory(desk.book.id).then(directory => {
       const rows: Other[] = []
+      const activeService = JSON.stringify(JSON.parse(desk.key)[3])
+      let foreignCount = 0
       for (const { key, rows: sessions } of directory) {
         const [project, path, mode, service] = JSON.parse(key)
-        if (project !== desk.book.id || mode !== desk.mode || path === desk.path ||
-            !desk.book.files.includes(path) || JSON.stringify(service) !== JSON.stringify(JSON.parse(desk.key)[3])) continue
-        for (const session of sessions) if (session.log.length || session.draft || session.id !== "original") rows.push({ path, session })
+        if (project !== desk.book.id || mode !== desk.mode || !desk.book.files.includes(path)) continue
+        const meaningful = sessions.filter(s => s.log.length || s.draft || s.id !== "original")
+        if (JSON.stringify(service) !== activeService) {
+          foreignCount += meaningful.length
+          continue
+        }
+        if (path === desk.path) continue
+        for (const session of meaningful) rows.push({ path, session })
       }
-      if (current) setOthers(rows.sort((a, b) => b.session.updated - a.session.updated))
+      if (current) {
+        setOthers(rows.sort((a, b) => b.session.updated - a.session.updated))
+        setOtherServiceCount(foreignCount)
+      }
     }).catch(e => setError(errorText(e)))
     return () => { current = false }
   }, [desk, screen])
   const edit = (s: Conversation) => {
-    desk.switchChat(s.id)
+    setEditingId(s.id)
     setName(s.name)
     setRole(s.role)
     setScreen("edit")
   }
+  const remove = (s: Conversation) => {
+    if (desk.isRunning(s.id)) return
+    const pending = s.log.flatMap(m => m.reviews).filter(r => ["pending", "conflict"].includes(r.state)).length
+    if (s.log.length || pending) {
+      const detail = pending ? `含 ${s.log.length} 轮记录和 ${pending} 条待审建议` : `含 ${s.log.length} 轮记录`
+      if (!window.confirm(`确定删除对话「${s.name}」（${detail}）吗？此操作无法撤销。`)) return
+    }
+    desk.deleteChat(s.id)
+  }
   const row = (s: Conversation, path: string, local: boolean) => {
     const live = local ? desk : background.find(d => d.path === path)
     const pending = s.log.flatMap(m => m.reviews).filter(r => ["pending", "conflict"].includes(r.state)).length
+    const onlyEmpty = local && desk.sessions.length === 1 && !s.log.length && !s.draft
     return <div key={path + s.id} className={"dialogue-row" + (local && s === desk.session ? " current" : "")}>
       <button onClick={() => { if (local) desk.switchChat(s.id); else jump(path, s.id); close() }}>
         <MessageCircle /><span><strong>{s.name}</strong><small>{local ? s.role || s.log.at(-1)?.prompt || "自由协作" : title(path)}</small></span>
@@ -53,6 +75,7 @@ export function Conversations({ desk, create, close, jump, background }: {
         {!local && <ArrowRight />}
       </button>
       {local && <Icon label={"编辑分工 " + s.name} disabled={desk.isRunning(s.id)} onClick={() => edit(s)}><PencilLine /></Icon>}
+      {local && !onlyEmpty && <Icon label={"删除对话 " + s.name} disabled={desk.isRunning(s.id)} onClick={() => remove(s)}><Trash2 /></Icon>}
     </div>
   }
   return <Modal title={screen === "list" ? "协作对话" : screen === "edit" ? "对话分工" : "新建对话"} close={close}>
@@ -61,12 +84,13 @@ export function Conversations({ desk, create, close, jump, background }: {
         <p className="kicker">{title(desk.path)}</p>
         {desk.sessions.map(s => row(s, desk.path, true))}
         {!!others.length && <><p className="kicker">项目中的其他文稿</p>{others.map(o => row(o.session, o.path, false))}</>}
+        {otherServiceCount > 0 && <p className="hint">其他 AI 服务或模型下另有 {otherServiceCount} 条对话，切换对应服务后可查看。</p>}
       </div>
-      <div className="buttons"><button className="primary" onClick={() => setScreen("create")}><Plus />新建对话</button></div>
+      <div className="buttons"><button className="primary" onClick={() => { setName(""); setRole(""); setEditingId(""); setScreen("create") }}><Plus />新建对话</button></div>
     </> : <form onSubmit={e => {
       e.preventDefault()
       if (!name.trim()) return
-      if (screen === "edit") desk.rename(name.trim(), role.trim())
+      if (screen === "edit") desk.renameById(editingId, name.trim(), role.trim())
       else desk.newChat(name.trim(), role.trim())
       close()
     }}>
@@ -75,8 +99,8 @@ export function Conversations({ desk, create, close, jump, background }: {
       <label className="field">对话名称<input autoFocus maxLength={42} value={name} onChange={e => setName(e.target.value)} required placeholder="例如，第三幕对白" /></label>
       <label className="field">分工说明<textarea rows={4} maxLength={3000} value={role} onChange={e => setRole(e.target.value)} placeholder="这条对话每次都会自动带上这段说明。" /></label>
       {screen === "edit" && <p className="hint">修改分工后保留历史，后续请求改用独立的模型上下文。</p>}
-      <Buttons close={close}><button className="primary" disabled={!name.trim()}><Check />{screen === "create" ? "创建对话" : "保存分工"}</button></Buttons>
+      <Buttons close={() => setScreen("list")}><button className="primary" disabled={!name.trim()}><Check />{screen === "create" ? "创建对话" : "保存分工"}</button></Buttons>
     </form>}
-    {error && <p className="error">{error}</p>}
+    {error && <p className="error" role="alert">{error}</p>}
   </Modal>
 }

@@ -1,10 +1,15 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { ArrowLeft, ArrowRight, Check, CircleCheck, CloudOff, Feather, Moon, RotateCcw, Sun, X } from "lucide-react"
 import type { Project, Destination } from "../shared/types.ts"
+import { modelBytes, type MemorySettings, type MemoryStats } from "../shared/memory.ts"
+import { disk, knowledge } from "./knowledge.ts"
 import { fonts, initialType } from "./Typography.tsx"
 import { desktop, notifyWindow } from "./native.ts"
 import { errorText } from "./api.ts"
 import { Modal } from "./ui.tsx"
+
+const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
+const undoShortcut = isMac ? "⌘Z" : "Ctrl+Z"
 
 export type Step = 0 | 1 | 2 | 3 | 4
 type Props = {
@@ -13,12 +18,13 @@ type Props = {
   change: (value: typeof initialType) => void; theme: (value: boolean) => void
   previous: () => void; next: () => void; skip: () => void; settings: () => void; rules: () => void
   offline: () => Promise<void>; useCodex: () => Promise<void>; localOnly: boolean
+  defer?: () => void
 }
 
 function Rehearsal() {
   const [practice, setPractice] = useState<"pending" | "accepted" | "rejected">("pending")
   return <div className="rehearsal">
-    <div className="row"><b>试一次审阅</b><small>本地练习，不改原稿，不调用 AI</small></div>
+    <div className="row"><b>试一次审阅</b><small>本地练习，不改原稿，不调用 AI 助手</small></div>
     <div className="practice-sentence">渡船靠岸的时候，
       {practice === "pending" ? <><del>雾很大。</del><ins>雾还没有散。</ins></> :
         practice === "accepted" ? "雾还没有散。" : "雾很大。"}
@@ -28,7 +34,7 @@ function Rehearsal() {
       <button className="text-btn" onClick={() => setPractice("rejected")}><X />保留原文</button>
     </> : <>
       <button className="quiet" onClick={() => setPractice("pending")}><RotateCcw />撤销练习</button>
-      <small>{practice === "accepted" ? "已换成建议。写作时按 ⌘Z 就能撤销。" : "保留了原文。可以再试一遍。"}</small>
+      <small>{practice === "accepted" ? `已换成建议。写作时按 ${undoShortcut} 就能撤销。` : "保留了原文。可以再试一遍。"}</small>
     </>}</div>
   </div>
 }
@@ -36,7 +42,33 @@ function Rehearsal() {
 export function Tutorial(p: Props) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+  const [memStats, setMemStats] = useState<MemoryStats>()
+  const [memMode, setMemMode] = useState<"light" | "standard">(p.memoryMode)
+  const [memBusy, setMemBusy] = useState(false)
+  const [memStatus, setMemStatus] = useState("")
   const { step, book, style, change, custom, connected } = p
+  const modelSize = disk(modelBytes)
+  useEffect(() => { setMemMode(p.memoryMode) }, [p.memoryMode])
+  useEffect(() => {
+    if (step !== 4) return
+    let active = true
+    void knowledge<MemoryStats>(book.id, "enable")
+      .then(s => { if (active) { setMemStats(s); setMemMode(s.settings.mode) } })
+      .catch(e => { if (active) setError("暂时无法读取作品记忆状态：" + errorText(e)) })
+    return () => { active = false }
+  }, [step, book.id])
+  const setMemoryMode = async (mode: MemorySettings["mode"]) => {
+    setMemBusy(true); setMemStatus(""); setError("")
+    try {
+      const current = memStats ?? await knowledge<MemoryStats>(book.id, "enable")
+      await knowledge(book.id, "config", { settings: { ...current.settings, mode }, consent: false })
+      const refreshed = await knowledge<MemoryStats>(book.id, "state")
+      setMemStats(refreshed)
+      setMemMode(refreshed.settings.mode)
+      setMemStatus(mode === "standard" ? `已设为标准模式（首次检索需下载约 ${modelSize} 本机模型）。` : "已设为轻量模式。")
+    } catch (e) { setError(errorText(e)) }
+    finally { setMemBusy(false) }
+  }
   const use = async (choice: "local" | "codex") => {
     setBusy(true); setError("")
     try {
@@ -44,12 +76,13 @@ export function Tutorial(p: Props) {
     } catch (e) { setError(errorText(e)) }
     finally { setBusy(false) }
   }
+  const pauseTutorial = p.defer ?? p.skip
   const target = custom ? "route" in custom ? custom.route === "antigravity" ? "Antigravity CLI" : custom.model :
-    "自定义 API · " + custom.model : p.localOnly ? "纯本地写作" : connected ? "Codex 订阅" : "暂未连接 AI"
-  return <Modal title="新手教程" wide close={() => { if (!busy) p.skip() }}>
+    "自定义 API · " + custom.model : p.localOnly ? "纯本地写作" : connected ? "Codex 订阅" : "暂未连接 AI 助手"
+  return <Modal title="新手教程" wide close={() => { if (!busy && !memBusy) pauseTutorial() }}>
     <div className="tour">
       <div className="tour-nav" aria-label="设置进度">
-        {["选择作品","阅读排版","AI 协作","动笔之前"].map((name, i) =>
+        {["选择作品", "阅读排版", "AI 助手", "动笔之前"].map((name, i) =>
           <div key={name} className={i + 1 < step ? "done" : i + 1 === step ? "here" : ""} aria-current={i + 1 === step ? "step" : undefined}>
             <span>{i + 1 < step ? <Check /> : i + 1}</span>{name}</div>)}
       </div>
@@ -69,13 +102,13 @@ export function Tutorial(p: Props) {
               </div>
               <label className="field">正文字体<select value={style.font} onChange={e => change({ ...style, font: e.target.value as keyof typeof fonts })}>
                 {Object.entries(fonts).map(([id, font]) => <option key={id} value={id}>{font.name}</option>)}</select></label>
-              <label className="slider">字号<input type="range" min="13" max="34" value={style.size} aria-label="字号" onChange={e => change({ ...style, size: +e.target.value })}/><span>{style.size} px</span></label>
-              <label className="slider">行距<input type="range" min="1.3" max="2.8" step="0.05" value={style.height} aria-label="行距" onChange={e => change({ ...style, height: +e.target.value })}/><span>{style.height} 倍</span></label>
-              <label className="check"><input type="checkbox" checked={style.indent} onChange={e => change({ ...style, indent: e.target.checked })}/>小说首行缩进两字</label>
+              <label className="slider">字号<input type="range" min="13" max="34" value={style.size} aria-label="字号" onChange={e => change({ ...style, size: +e.target.value })} /><span>{style.size} px</span></label>
+              <label className="slider">行距<input type="range" min="1.3" max="2.8" step="0.05" value={style.height} aria-label="行距" onChange={e => change({ ...style, height: +e.target.value })} /><span>{style.height} 倍</span></label>
+              <label className="check"><input type="checkbox" checked={style.indent} onChange={e => change({ ...style, indent: e.target.checked })} />小说首行缩进两字</label>
             </div>
           </div>
         </> : step === 3 ? <>
-          <h3>想不想请 AI 一起写？</h3>
+          <h3>想不想请 AI 助手一起写？</h3>
           <p className="hint">离线也能写完一部作品。只有主动提交任务，所选服务才会收到本次文稿、要求和附带资料。设置时不消耗模型额度。</p>
           <div className="tour-services">
             <button disabled={busy} aria-pressed={!custom && connected && !p.localOnly} onClick={() => void use("codex")}>
@@ -85,7 +118,7 @@ export function Tutorial(p: Props) {
               <span><b>Google 或自定义 API</b><small>选择 Antigravity、Gemini App 或自己的服务。可能单独计费。</small></span>
               {custom ? <CircleCheck /> : <ArrowRight />}</button>
             <button disabled={busy} aria-pressed={p.localOnly && !custom} onClick={() => void use("local")}>
-              <span><b>纯本地写作</b><small>不连接 AI，下次启动也不检查登录。以后可从右上角连接。</small></span>
+              <span><b>纯本地写作</b><small>不连接 AI 助手，下次启动也不检查登录。以后可从右上角连接。</small></span>
               {p.localOnly && !custom ? <CircleCheck /> : <CloudOff />}</button>
           </div>
           {busy && <p role="status" className="hint">正在检查连接…</p>}
@@ -97,22 +130,29 @@ export function Tutorial(p: Props) {
         </> : <>
           <h3 className="tour-title">准备好写《{book.name}》了</h3>
           <div className="tour-folder" title={book.directory}>{book.sample ? "这是可试写的示例作品，自己的原稿不会受影响。" : "自动保存到 " + book.directory}</div>
-          <p>{book.studio ? "从「工作台进度」查看下一步。先完成立项、人物和大纲。进入写作时，按提示核读本集写作包和分场表。" :
+          <p>{book.studio ? "从「剧本工作台」查看下一步。先完成立项、人物和大纲。进入写作时，按提示核读本集写作包和分场表。" :
             "在左边选一章，点「查看必读」，核对大纲和人物后开始写。没有大纲时，先新建一份或指定已有资料。"}
             <button className="text-btn" onClick={p.rules}>设置提示词与必读资料</button></p>
           <Rehearsal />
           <p className="hint">左侧「作品记忆」会在本机整理已保存的章节。输入请求后，点右侧「本次上下文」核对必读、未保存的文字和引用。分工不同可以新开对话，采纳后在「审阅」查看改动。</p>
           <div className="tour-memory tour-memory-prominent">
-            <div className="row"><b>先选择作品记忆模式</b><strong>{p.memoryMode === "standard" ? "标准模式 · 推荐" : "轻量模式 · 当前"}</strong></div>
-            <p className="hint">标准模式会在本机按意思查找相似剧情，首次下载约 639 MB 模型。轻量模式不用下载，关键词查找更快，但同义改写和隐含线索召回较弱。</p>
-            <button className="quiet" onClick={p.openMemoryMode}>选择作品记忆模式</button>
+            <div className="row"><b>先选择作品记忆模式</b><strong>{memMode === "standard" ? "标准模式 · 推荐" : "轻量模式 · 当前"}</strong></div>
+            <p className="hint">标准模式会在本机按意思查找相似剧情，首次下载约 {modelSize} 模型。轻量模式不用下载，关键词查找更快，但同义改写和隐含线索召回较弱。</p>
+            <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+              <button className={memMode === "light" ? "primary" : "quiet"} disabled={memBusy} onClick={() => void setMemoryMode("light")}>设为轻量模式</button>
+              <button className={memMode === "standard" ? "primary" : "quiet"} disabled={memBusy} onClick={() => void setMemoryMode("standard")}>设为标准模式</button>
+              <button className="text-btn" disabled={memBusy} onClick={p.openMemoryMode}>详细说明</button>
+            </div>
+            {memStatus && <p className="hint" role="status">{memStatus}</p>}
+            {error && <p role="alert" className="error">{error}</p>}
           </div>
         </>}
       </div>
       <div className="buttons">
-        <button className="text-btn" disabled={busy} onClick={p.previous}><ArrowLeft />上一步</button>
-        <button className="quiet push" disabled={busy} onClick={p.skip}>结束教程</button>
-        <button className="primary" disabled={busy} onClick={p.next}>{step === 4 ? (book.studio ? "打开工作台进度" : "开始写作") :
+        <button className="text-btn" disabled={busy || memBusy} onClick={p.previous}><ArrowLeft />上一步</button>
+        <button className="text-btn push" disabled={busy || memBusy} onClick={p.skip}>永久跳过教程</button>
+        <button className="quiet" disabled={busy || memBusy} onClick={pauseTutorial}>稍后继续</button>
+        <button className="primary" disabled={busy || memBusy} onClick={p.next}>{step === 4 ? (book.studio ? "打开剧本工作台" : "开始写作") :
           step === 3 && !connected && !custom && !p.localOnly ? "稍后连接，继续" : "下一步"}<ArrowRight /></button>
       </div>
     </div>

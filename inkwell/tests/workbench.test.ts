@@ -71,11 +71,13 @@ test("custom instructions, role, mandatory bios, optional excerpts and untrusted
 
 test("creative freedom changes expression guidance while hard reading boundaries stay enforced", async () => {
   const { book, path, ask, outline } = fixture()
+  const initial = await writingGate(book, path, "novel")
   const options = await settings(book)
   const updated = { ...options.value, creativity: "explore" as const }
   saveSettings(book, { value: updated, signature: options.signature })
   const gate = await writingGate(book, path, "novel")
   assert.equal(gate.creativity, "explore")
+  assert.equal(gate.identity, initial.identity)
   assert.deepEqual(gate.docs.map(d => d.path), [outline])
   const request = JSON.parse(promptFor(book, ask, gate))
   assert.equal(request.creativity, "explore")
@@ -84,6 +86,13 @@ test("creative freedom changes expression guidance while hard reading boundaries
   assert.match(request.creativityInstruction, /具体方案/)
   assert.equal(request.requiredDocuments[0].path, outline)
   await assert.rejects(allowWrite(book, path, "novel"), /阅读/)
+
+  const options2 = await settings(book)
+  saveSettings(book, { value: { ...options2.value, creativity: "preserve" as const }, signature: options2.signature })
+  const preserved = await writingGate(book, path, "novel")
+  assert.equal(preserved.creativity, "preserve")
+  assert.equal(preserved.identity, initial.identity)
+  assert.match(JSON.parse(promptFor(book, ask, preserved)).creativityInstruction, /保守编辑/)
 })
 
 test("mixed human and agent operations replay in sequence, invalid traces cannot replace user content", () => {

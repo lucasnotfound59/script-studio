@@ -1,7 +1,7 @@
 import { desktop, notifyWindow } from "./native.ts"
 import { GoogleOptions } from "./Google.tsx"
 import { useEffect, useState } from "react"
-import { BookOpen, Check, Clock3, Download, Plus, RefreshCw, ShieldCheck } from "lucide-react"
+import { BookOpen, Check, Clock3, Download, Plus, Puzzle, RefreshCw, ShieldCheck } from "lucide-react"
 import type { Destination, DocumentData, Project, Snapshot, Mode, StudioOptions } from "../shared/types.ts"
 import type { Desk } from "./desk.ts"
 import type { NewFile } from "../server/files.ts"
@@ -16,26 +16,55 @@ const apiPresets = [
   { id: "custom", label: "自定义服务", base: "", model: "" }
 ] as const
 type ApiPreset = typeof apiPresets[number]["id"]
+const normalizeBase = (value: string) => value.trim().replace(/\/+$/, "").toLowerCase()
 
-export function ProviderDialog({ custom, connected, close, configure, connect, disconnect, busy, writing, knowledge, initialTab }: Close & {
-  writing?: () => void; knowledge?:()=>void
+export function ProviderDialog({ custom, connected, close, configure, connect, disconnect, busy, writing, knowledge, plugins, initialTab }: Close & {
+  writing?: () => void; knowledge?:()=>void; plugins?: () => void
   initialTab?: "codex" | "google" | "api"
   custom?: Destination; connected: boolean; configure: (custom?: Destination) => Promise<void>;
   connect: () => Promise<void>; disconnect: () => Promise<void>; busy: boolean
 }) {
-  const [tab, setTab] = useState(initialTab ?? (custom ? "route" in custom ? "google" : "api" : "codex"))
+  const activeTab: "codex" | "google" | "api" = custom ? ("route" in custom ? "google" : "api") : "codex"
+  const [tab, setTab] = useState(initialTab ?? activeTab)
   const external = tab === "api"
   const stored = custom && "base" in custom ? custom : undefined
   const [base, setBase] = useState(stored?.base ?? "")
   const [model, setModel] = useState(stored?.model ?? "")
   const [key, setKey] = useState(stored?.key ?? "")
   const [preset, setPreset] = useState<ApiPreset>(() => {
-    const found = apiPresets.find(item => item.base && item.base === stored?.base && item.model === stored?.model)
+    const found = apiPresets.find(item => item.base && normalizeBase(item.base) === normalizeBase(stored?.base ?? "") && item.model === stored?.model)
     return found?.id ?? "custom"
   })
   const [consent, setConsent] = useState(false)
   const [error, setError] = useState("")
+  const [testNotice, setTestNotice] = useState("")
+  const [testing, setTesting] = useState(false)
   const [working, setWorking] = useState(false)
+  function validateCustomUrl() {
+    const url = new URL(base.trim())
+    if ((url.protocol !== "https:" && !(["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) && url.protocol === "http:"))
+        || url.search || url.hash || url.username || url.password) {
+      throw new Error("外部地址需用 HTTPS。本机可用 HTTP。请勿在地址里放密钥或查询参数。")
+    }
+    if (!model.trim()) throw new Error("请填写模型名称。")
+    return url
+  }
+  async function runTest() {
+    setTesting(true)
+    setError("")
+    setTestNotice("")
+    try {
+      const url = validateCustomUrl()
+      const result = await api<{ ok: boolean; message: string }>("custom-test", {
+        base: url.href, model: model.trim(), key: key.trim()
+      })
+      setTestNotice(result.message || "连接成功。")
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      setTesting(false)
+    }
+  }
   async function run(action: () => Promise<void>) {
     setWorking(true)
     setError("")
@@ -45,23 +74,20 @@ export function ProviderDialog({ custom, connected, close, configure, connect, d
   return <Modal title="设置" close={close}>
     {writing && <button className="writing-link" onClick={writing}><BookOpen />自动提示词与写作前必读<span className="push">›</span></button>}
     {knowledge&&<button aria-label="作品记忆设置" className="writing-link" onClick={knowledge}><ShieldCheck/>作品记忆设置<span className="push">›</span></button>}
+    {plugins && <button type="button" className="writing-link" onClick={plugins}><Puzzle />插件管理<span className="push">›</span></button>}
     {desktop && writing && <button className="writing-link" onClick={() => notifyWindow("updates")}><Download />软件更新与版本<span className="push">›</span></button>}
     <h3 className="kicker">AI 服务与隐私</h3>
     <div className="segment full">
-      <button className={tab === "codex" ? "selected" : ""} onClick={() => setTab("codex")}>Codex 订阅</button>
-      <button className={external ? "selected" : ""} onClick={() => setTab("api")}>自定义 API</button>
-      <button className={tab === "google" ? "selected" : ""} onClick={() => setTab("google")}>Google</button>
+      <button className={tab === "codex" ? "selected" : ""} onClick={() => setTab("codex")}>Codex 订阅{activeTab === "codex" ? "（当前使用中）" : ""}</button>
+      <button className={external ? "selected" : ""} onClick={() => setTab("api")}>自定义 API{activeTab === "api" ? "（当前使用中）" : ""}</button>
+      <button className={tab === "google" ? "selected" : ""} onClick={() => setTab("google")}>Google{activeTab === "google" ? "（当前使用中）" : ""}</button>
     </div>
     {tab === "google" ? <GoogleOptions current={custom} save={configure} close={close} disabled={busy} /> : <form onSubmit={e => {
       e.preventDefault()
       void run(async () => {
         if (external) {
-          const url = new URL(base.trim())
-          if ((url.protocol !== "https:" && !(["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) && url.protocol === "http:"))
-              || url.search || url.hash || url.username || url.password) {
-            throw new Error("外部地址需用 HTTPS。本机可用 HTTP。请勿在地址里放密钥或查询参数。")
-          }
-          if (!model.trim() || !consent) throw new Error("请填写模型并确认服务商。")
+          const url = validateCustomUrl()
+          if (!consent) throw new Error("请确认服务商隐私说明。")
           await configure({ base: url.href, model: model.trim(), key: key.trim() })
         } else await configure()
         close()
@@ -71,17 +97,33 @@ export function ProviderDialog({ custom, connected, close, configure, connect, d
         <p className="hint">使用兼容 Chat Completions 的服务。地址填写到版本路径，如本机的 http://127.0.0.1:1234/v1。密钥只在本页内存和当次请求中使用。</p>
         <label className="field">服务预设<select aria-label="服务预设" value={preset} onChange={e => {
           const next = apiPresets.find(item => item.id === e.target.value)!
-          setPreset(next.id); setBase(next.base); setModel(next.model); setKey(""); setConsent(false)
+          const baseChanged = normalizeBase(next.base) !== normalizeBase(base)
+          setPreset(next.id); setBase(next.base); setModel(next.model); setTestNotice(""); setError("")
+          if (baseChanged) { setKey(""); setConsent(false) }
         }}>{apiPresets.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
-        <label className="field">服务地址<input type="url" required autoComplete="off" value={base} onChange={e => { setBase(e.target.value); setConsent(false) }} placeholder="https://…/v1" /></label>
-        <label className="field">模型名称<input required autoComplete="off" value={model} onChange={e => setModel(e.target.value)} /></label>
-        <label className="field">API Key（按服务需要）<input type="password" value={key} autoComplete="off" onChange={e => setKey(e.target.value)} /></label>
+        <label className="field">服务地址<input type="url" required autoComplete="off" value={base} onChange={e => {
+          const nextBase = e.target.value
+          if (normalizeBase(nextBase) !== normalizeBase(base)) setConsent(false)
+          setBase(nextBase); setPreset("custom"); setTestNotice("")
+        }} placeholder="https://…/v1" /></label>
+        <label className="field">模型名称<input required autoComplete="off" value={model} onChange={e => {
+          setModel(e.target.value); setPreset("custom"); setTestNotice("")
+        }} /></label>
+        <label className="field">API Key（按服务需要）<input type="password" value={key} autoComplete="off" onChange={e => { setKey(e.target.value); setTestNotice("") }} /></label>
+        <div className="row">
+          <button type="button" className="quiet" disabled={testing || working || !base.trim() || !model.trim()} onClick={() => void runTest()}>
+            <RefreshCw />{testing ? "测试中…" : "测试连接"}
+          </button>
+          <small className="hint">仅发送最小连接测试，不含稿件。</small>
+        </div>
+        {testNotice && <p className="hint" role="status">{testNotice}</p>}
+        <p className="hint">每个服务与模型拥有独立的对话列表，切换后原有对话仍保留在原服务下。</p>
         <label className="check"><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} />
           我同意发送时将当前文稿、自动注入的必读资料和提示词、作品记忆与引用的文档和本服务最近 6 轮对话交给该地址。可能单独计费，不使用 Codex 订阅。</label>
       </> : <>
         <div className="auth-line"><ShieldCheck />{connected ? "已连接本机 Codex · ChatGPT 账号" : "尚未连接本机 Codex"}</div>
         <p>使用本机已有的 Codex 登录。发送时会提交当前文稿、选区、自动提示词、必读资料、作品记忆和引用资料。可在「本次上下文」核对。深度分析另行授权。推理会联网，受订阅额度和工作区规则约束。</p>
-        <p className="hint">正文保存在项目文件夹。历史快照留在本机，对话与应急草稿保存在当前浏览器。Codex 会按自身设置保存会话。应用不读取登录凭证，也不自动切换服务。</p>
+        <p className="hint">正文保存在项目文件夹。历史快照留在本机，对话与应急草稿保存在当前浏览器。Codex 会按自身设置保存会话。应用不读取登录凭证，也不自动切换服务。每个服务与模型拥有独立的对话列表。</p>
         {!connected && desktop && <div className="offline-help">
           <p className="hint">不用 AI 也能完整写作。需要 Codex 时，请先在本机安装官方客户端并用 ChatGPT 登录，再点「重新连接」。</p>
           <button className="text-btn" type="button" onClick={() => notifyWindow("codexHelp")}>查看官方安装说明 ↗</button>
@@ -90,7 +132,7 @@ export function ProviderDialog({ custom, connected, close, configure, connect, d
           <RefreshCw />{connected ? "断开本编辑器的 Codex" : "重新连接"}
         </button>
       </>}
-      {error && <p className="error">{error}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
       {busy && <p className="hint">请先停止生成，再切换服务。</p>}
       <Buttons close={close}><button className="primary" disabled={working || busy || (external && !consent)}>{external ? "使用自定义 API" : "使用 Codex"}</button></Buttons>
     </form>}
@@ -204,7 +246,7 @@ export function HistoryDialog({ desk, close }: Close & { desk: Desk }) {
     <p className="hint">恢复前会备份当前内容，恢复操作也可以撤销。</p>
     {error && <p className="error">{error}</p>}
     <Buttons close={close}><button className="primary" disabled={preview == null || !!desk.job || desk.readOnly || busy || desk.file.conflict}
-      onClick={() => void run(async () => { await desk.restore(preview!); close() })}>恢复此版本</button></Buttons>
+      onClick={() => void run(async () => { await desk.restore(preview!, { sourceType: "snapshot", sourceId: selected }); close() })}>恢复此版本</button></Buttons>
   </Modal>
 }
 
@@ -220,7 +262,7 @@ export function CompareDialog({ desk, close, draft }: Close & { desk: Desk; draf
     setBusy(true); setError("")
     try {
       if (copy) {
-        if (useRight) await desk.restore(copy.text)
+        if (useRight) await desk.restore(copy.text, { sourceType: "draft", sourceId: copy.key })
         await desk.file.safeDraft(copy)
       } else if (fresh) {
         const saved = await desk.file.resolveConflict(fresh, useRight ? "disk" : "editor", value => desk.replace(value))
