@@ -204,7 +204,7 @@ def assemble(target, identity="-", qa=False, preview=False):
         "CFBundleName": app_name, "CFBundleDisplayName": app_name, "CFBundleExecutable": "Inkwell",
         "CFBundleIdentifier": "app.inkwell.writing" + (".qa" if qa else ".preview" if preview else ""),
         "CFBundleIconFile": "Inkwell.icns", "CFBundlePackageType": "APPL",
-        "CFBundleVersion": "9", "CFBundleShortVersionString": VERSION,
+        "CFBundleVersion": "10", "CFBundleShortVersionString": VERSION,
         "CFBundleDevelopmentRegion": "zh-Hans", "CFBundleLocalizations": ["zh-Hans"],
         "CFBundleInfoDictionaryVersion": "6.0", "LSMinimumSystemVersion": MIN_SYSTEM,
         "LSApplicationCategoryType": "public.app-category.productivity",
