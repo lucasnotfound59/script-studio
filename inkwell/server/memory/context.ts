@@ -2,9 +2,9 @@ import { currentGuard } from "./ages.ts"
 import { randomUUID } from "node:crypto"
 import { type Book, hash, Problem } from "../files.ts"
 import { instructions, promptFor } from "../protocol.ts"
-import { type ContextBundle, type ContextPart, type HistoryTurn, type MemoryItem, memoryDefaults } from "../../shared/memory.ts"
+import { type ContextBundle, type HistoryTurn, type MemoryItem, memoryDefaults } from "../../shared/memory.ts"
 import type { Gate } from "../../shared/workbench.ts"
-import { maxContext, type RequestBody } from "../../shared/types.ts"
+import { maxContext, type AuditableContextPart, type RequestBody } from "../../shared/types.ts"
 import type { MemoryHub } from "./hub.ts"
 import { categoryOf, chapter, tokens } from "./chunks.ts"
 import type { Hints, SuggestScope } from "./engine.ts"
@@ -76,16 +76,20 @@ export async function assemble(hub:MemoryHub,book:Book,ask:RequestBody,gate:Gate
   if(scope.view==="character"&&!scope.character.trim())throw new Problem("请选择一个角色，再使用角色视角。")
   if(memory?.warning)warnings.push(memory.warning)
   const budget=settings.budget
-  const parts:ContextPart[]=[]
+  const parts:AuditableContextPart[]=[]
   const trace=new Map<string,string>()
-  const add=(id:string,label:string,name:string,body:string,required:boolean,reason:string,meta:Partial<ContextPart>={})=>{
+  const add=(id:string,label:string,name:string,body:string,required:boolean,reason:string,meta:Partial<AuditableContextPart>={})=>{
     const excluded=!required&&hidden.has(id)
-    const item:ContextPart={id,label,name,text:body,required,reason,tokens:tokens(body),excluded,...meta}
+    const item:AuditableContextPart={id,label,name,text:body,required,reason,tokens:tokens(body),excluded,...(excluded?{excludeReason:"已手动排除"}:{}),...meta}
     if(body.trim())parts.push(item)
     // Workbench mandatory documents include private templates and stripped
     // script receipts. Revalidate via gate.identity, never re-read as raw files.
     if(!excluded&&item.path&&item.hash&&item.path!==ask.path&&!forced.includes(item.path))trace.set(item.path,item.hash)
     return !excluded
+  }
+  const addExcluded=(id:string,label:string,name:string,body:string,reason:string,excludeReason:string,meta:Partial<AuditableContextPart>={})=>{
+    if(parts.some(p=>p.id===id))return
+    parts.push({id,label,name,text:body,tokens:body?tokens(body):0,required:false,reason,excluded:true,excludeReason,...meta})
   }
   const total=()=>parts.reduce((n,r)=>n+(r.excluded?0:r.tokens),0)
   const actual=book.read(ask.path)
@@ -115,6 +119,7 @@ export async function assemble(hub:MemoryHub,book:Book,ask:RequestBody,gate:Gate
     const body=range?file.text.slice(range.from,range.to):file.text
     if(unavailable(path,body,scope,false)){
       warnings.push("已按防剧透范围排除「"+path+"」。")
+      addExcluded("ref-"+path,"主动引用",path,"",range?"手动节选":"主动引用","防剧透范围排除",{path,hash:file.hash,from:range?.from,to:range?.to})
       continue
     }
     if(add("ref-"+path,"主动引用",path,body,false,range?"手动节选":"主动引用",{path,hash:file.hash,from:range?.from,to:range?.to}))refs.push(path)
@@ -124,8 +129,16 @@ export async function assemble(hub:MemoryHub,book:Book,ask:RequestBody,gate:Gate
   const age=currentGuard(ask.path,text,gate.docs)
   const details:{type:string;path?:string;name:string;version?:number;text:string;authority:string}[]=[]
   const optional=(item:MemoryItem,label:string,remaining:number)=>{
-    if(!item.text?.trim()||!permitted(item,scope)||seen.has(item.text)||text.includes(item.text)||age(item.text,item))return
-    if(gate.docs.some(d=>d.text?.includes(item.text))||parts.some(p=>p.path===item.path&&p.methods&&
+    if(!item.text?.trim()||seen.has(item.text)||text.includes(item.text))return
+    if(!permitted(item,scope)){
+      addExcluded(item.id,label,item.title,"",item.reason||item.status,"防剧透范围排除",{path:item.path||undefined,version:item.version,methods:item.methods??[item.status],from:item.from,to:item.to})
+      return
+    }
+    if(age(item.text,item)){
+      addExcluded(item.id,label,item.title,"",item.reason||item.status,"与当前章节设定不符",{path:item.path||undefined,version:item.version,methods:item.methods??[item.status],from:item.from,to:item.to})
+      return
+    }
+    if(gate.docs.some(d=>d.text?.includes(item.text))||parts.some(p=>!p.excluded&&p.path===item.path&&p.methods&&
       (p.text.includes(item.text)||item.text.includes(p.text)&&p.text.length>40)))return
     if(item.path===ask.path || item.path && trace.has(item.path)&&!parts.some(p=>p.path===item.path&&p.methods))return
     let source:string|undefined
@@ -138,7 +151,11 @@ export async function assemble(hub:MemoryHub,book:Book,ask:RequestBody,gate:Gate
         source=live.hash
       }catch{return}
     }
-    if(tokens(item.text)>remaining) {warnings.push("预算不足，未加入「"+item.title+"」。");return}
+    if(tokens(item.text)>remaining) {
+      warnings.push("预算不足，未加入「"+item.title+"」。")
+      addExcluded(item.id,label,item.title,item.text,item.reason||item.status,"超出本次预算",{path:item.path||undefined,hash:source,version:item.version,methods:item.methods??[item.status],from:item.from,to:item.to})
+      return
+    }
     if(add(item.id,label,item.title,item.text,false,item.reason||item.status,
       {path:item.path||undefined,hash:source,version:item.version,methods:item.methods??[item.status],from:item.from,to:item.to})){
       seen.add(item.text)
@@ -228,9 +245,20 @@ export async function assemble(hub:MemoryHub,book:Book,ask:RequestBody,gate:Gate
       const pair=prior.slice(i,i+2)
       if(edited)pair[1]={role:"assistant",content:"（历史稿件已变化，须以当前正文为准。）"}
       const content=pair.map(m=>m.content).join("\n")
-      if(changed||age(content)||scope.view==="normal"&&risk(content,scope.chapter))continue
-      if(tokens(content)>rest())break
-      if(add("history-"+i,"对话历史","本对话第 "+(i/2+1)+" 轮",content,false,"只保留相同阅读范围内的已完成讨论"))history.unshift(...pair)
+      const labelName="本对话第 "+(i/2+1)+" 轮"
+      if(changed){
+        addExcluded("history-"+i,"对话历史",labelName,"","仅保留相同阅读范围内的已完成讨论","阅读范围或设定已变化")
+        continue
+      }
+      if(age(content)||scope.view==="normal"&&risk(content,scope.chapter)){
+        addExcluded("history-"+i,"对话历史",labelName,"","仅保留相同阅读范围内的已完成讨论","防剧透范围排除")
+        continue
+      }
+      if(tokens(content)>rest()){
+        addExcluded("history-"+i,"对话历史",labelName,content,"仅保留相同阅读范围内的已完成讨论","超出本次预算")
+        break
+      }
+      if(add("history-"+i,"对话历史",labelName,content,false,"只保留相同阅读范围内的已完成讨论"))history.unshift(...pair)
     }
   }
   // Resume only when the entire context scope is identical. A changed
@@ -239,7 +267,7 @@ export async function assemble(hub:MemoryHub,book:Book,ask:RequestBody,gate:Gate
     !multipart&&scope.view!=="character"&&JSON.stringify(stored.turns)===JSON.stringify(history)
   // The token is a random handle scoped to the book, never an app-server credential.
   const thread=usable?stored!.thread!:hash(key+randomUUID())
-  const stamp=hash(JSON.stringify([parts.map(p=>[p.id,hash(p.text),p.excluded]),scope.view,scope.character,ask.prompt,cursor,from,to]))
+  const stamp=hash(JSON.stringify([parts.map(p=>[p.id,hash(p.text),p.excluded]),scope.view,scope.character,ask.prompt,from,to]))
   if(!preview&&choice.preview&&choice.preview!==stamp)throw new Problem("预览后正文或引用已变化，请刷新「本次上下文」后再发送。",409)
   const packets=ranges.map(({from:start,to:end},i)=>{
     const req:RequestBody={...ask,text:text.slice(start,end),selection:multipart?{from:0,to:0}:{from:from-start,to:to-start},refs,

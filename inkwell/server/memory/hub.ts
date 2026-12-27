@@ -8,13 +8,14 @@ import type { SavedChange } from "./indexer.ts"
 import type { MemoryStats, MemorySettings } from "../../shared/memory.ts"
 
 type Pending={ok:(result:unknown)=>void;fail:(e:Error)=>void;timer:NodeJS.Timeout}
+type HubError={message:string;at:number}
 export class MemoryHub {
   private worker?:Worker
   private storage:string
   private pending=new Map<string,Pending>()
   private active=""
   private closing=false
-  private errors=new Map<string,string>()
+  private errors=new Map<string,HubError>()
   private deferred=new Set<string>()
   private prefs=new Map<string,MemorySettings>()
   constructor(storage:string){this.storage=storage}
@@ -72,23 +73,36 @@ export class MemoryHub {
     })
     if(action==="state")this.remember(book,(result as MemoryStats).settings)
     if(action==="config")this.remember(book,result as MemorySettings)
+    if(["clear-error","retry","rebuild","rebuild-text","rebuild-doc","rebuild-vectors","retry-doc"].includes(action)){
+      this.errors.delete(book.root)
+    }
     return result as T
   }
   async state(book:Book) {
     const value=await this.call<MemoryStats>(book,"state")
     const previous=this.errors.get(book.root)
-    if(previous){value.lastError=previous;this.errors.delete(book.root)}
+    if(previous){
+      if(value.updated>previous.at && value.errors===0 && value.queued===0 && !value.lastError){
+        this.errors.delete(book.root)
+      }else{
+        value.lastError=previous.message
+      }
+    }
     return value
+  }
+  async clearError(book:Book){
+    this.errors.delete(book.root)
+    await this.call(book,"clear-error")
   }
   notify(book:Book,action:string,data:Record<string,unknown>={}){
     if(this.closing||this.isDeferred(book))return
-    void this.call(book,action,data).catch(e=>this.errors.set(book.root,(e as Error).message))
+    void this.call(book,action,data).catch(e=>this.errors.set(book.root,{message:(e as Error).message,at:Date.now()}))
   }
   saved(book:Book,change:SavedChange){
     try {
       if(this.isDeferred(book))this.activate(book)
       this.notify(book,"save",{change})
-    } catch(error){this.errors.set(book.root,(error as Error).message)}
+    } catch(error){this.errors.set(book.root,{message:(error as Error).message,at:Date.now()})}
   }
   async shutdown(){
     if(!this.worker)return

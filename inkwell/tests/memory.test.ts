@@ -536,3 +536,119 @@ test("two rejections generate an unconfirmed style observation without promoting
     assert(!e.list({q:"",kind:"文风记忆"}).items.some(m=>m.id===value.id))
   }finally{e.shutdown()}
 })
+
+test("health diagnostics report failed/stale/pending jobs, spoiler counts, storage sizes and support retry-doc",async()=>{
+  const {e,db,put}=await knowledge()
+  try{
+    e.updateItem({...itemDefaults,title:"核心秘密",text:"管家隐藏的真实身份。",kind:"秘密",knownBy:["林恩"],pinned:false})
+    db.backup()
+    db.run("INSERT OR REPLACE INTO indexing_jobs VALUES(?,'text','badhash','failed','读取失败',?,2)",present,Date.now())
+    db.run("INSERT OR REPLACE INTO indexing_jobs VALUES(?,'text','','waiting','',?,0)",previous,Date.now())
+    put(future,"青白瓷杯的最终结局是化作飞鸟。新增尾声。")
+    const h=e.health()
+    assert.equal(h.failed.length,1)
+    assert.equal(h.failed[0].path,present)
+    assert.equal(h.failed[0].error,"读取失败")
+    assert.equal(h.failed[0].tries,2)
+    assert.equal(h.failed[0].status,"failed")
+    assert(h.pending.some(j=>j.path===previous&&j.status==="pending"))
+    assert(h.stale.some(j=>j.path===future&&j.status==="stale"))
+    assert(h.unvectorized>=h.chunks)
+    assert(h.spoilerGated>=1)
+    assert(h.storage.dbBytes>0)
+    assert(h.storage.authorMemoryBytes>0)
+    assert(h.storage.backupsBytes>0)
+    assert.equal(typeof h.storage.sourcesBytes,"number")
+    // retry-doc clears failed state and re-queues only that file
+    const afterRetry=await e.call("retry-doc",{path:present}) as typeof h
+    assert.equal(afterRetry.failed.length,0)
+    assert(afterRetry.pending.some(j=>j.path===present))
+    e.index.scan()
+    while(await e.textStep()){}
+    assert.equal(e.health().failed.length,0)
+    assert.equal(e.health().stale.length,0)
+  }finally{e.shutdown()}
+})
+
+test("scoped rebuilds preserve author memory and isolate text vs vector resets",async()=>{
+  const {e,db}=await knowledge()
+  try{
+    const author=e.updateItem({...itemDefaults,title:"作者规则",text:"主角不写心理独白。",pinned:true})
+    const doc=db.doc(previous)!
+    const chunk=db.get<{hash:string}>("SELECT hash FROM chunks WHERE document_id=? LIMIT 1",doc.id)!
+    const config=vectorKey(memoryDefaults.dimensions)
+    db.run("INSERT OR REPLACE INTO embeddings VALUES(?,?,?,?)",chunk.hash,config,memoryDefaults.dimensions,new Uint8Array(memoryDefaults.dimensions*4))
+    assert.equal(db.get<{n:number}>("SELECT count(*) n FROM embeddings WHERE config=?",config)!.n,1)
+    // rebuild-doc clears only the target document and keeps embeddings/other docs/author memory
+    await e.call("rebuild-doc",{path:present})
+    while(await e.textStep()){}
+    assert.equal(db.doc(previous)!.id,doc.id)
+    assert.equal(db.manual()[0].text,author.text)
+    assert.equal(db.get<{n:number}>("SELECT count(*) n FROM embeddings WHERE config=?",config)!.n,1)
+    // rebuild-text keeps embeddings and author memory
+    await e.call("rebuild-text",{})
+    while(await e.textStep()){}
+    assert.equal(db.manual()[0].text,author.text)
+    assert.equal(db.get<{n:number}>("SELECT count(*) n FROM embeddings WHERE config=?",config)!.n,1)
+    // rebuild-vectors clears embeddings while preserving chunks, facts and author memory
+    const chunksBefore=db.get<{n:number}>("SELECT count(*) n FROM chunks")!.n
+    const factsBefore=db.get<{n:number}>("SELECT count(*) n FROM facts")!.n
+    const removed=await e.call("rebuild-vectors",{}) as {removed:number}
+    assert.equal(removed.removed,1)
+    assert.equal(db.get<{n:number}>("SELECT count(*) n FROM embeddings WHERE config=?",config)!.n,0)
+    assert.equal(db.get<{n:number}>("SELECT count(*) n FROM chunks")!.n,chunksBefore)
+    assert.equal(db.get<{n:number}>("SELECT count(*) n FROM facts")!.n,factsBefore)
+    assert.equal(db.manual()[0].text,author.text)
+  }finally{e.shutdown()}
+})
+
+test("diagnostic export redacts manuscript text, weights, character settings and credentials",async()=>{
+  const {e,db}=await knowledge()
+  try{
+    e.configure({...memoryDefaults,viewpoint:"character",character:"秘密角色甲",prompts:{...memoryDefaults.prompts,剧情:"绝对保密的自定义提示词"}})
+    e.updateItem({...itemDefaults,title:"私密决定",text:"绝不能泄露的设定文本。",pinned:true})
+    const doc=db.doc(previous)!
+    db.run("INSERT OR REPLACE INTO embeddings VALUES(?,?,?,?)",hash(doc.body),vectorKey(1024),1024,new Uint8Array(4096).fill(7))
+    db.run("INSERT OR REPLACE INTO indexing_jobs VALUES(?,'text','h','failed','包含原文片段的报错',?,1)",present,Date.now())
+    const report=await e.call("diagnostic",{})
+    const raw=JSON.stringify(report)
+    assert.equal((report as {format:string}).format,"inkwell-diagnostic-1")
+    assert.doesNotMatch(raw,/枫林七九|青白瓷杯|化作飞鸟|钟琳|林恩|秘密角色甲|绝对保密|绝不能泄露|包含原文片段/)
+    assert.doesNotMatch(raw,/apiKey|secret|token|password|"prompts"|"embedding"|"vector"|"vectors"/i)
+    assert.equal(typeof (report as {health:{embeddings:number}}).health.embeddings,"number")
+    assert.match(raw,/"storage"/)
+    assert.match(raw,/"failedCount":1/)
+  }finally{e.shutdown()}
+})
+
+test("lastError persists across state reads until clear-error is called",async()=>{
+  const {book,storage}=project()
+  const hub=new MemoryHub(storage)
+  try{
+    await activate(hub,book)
+    // Inject a hub-level error via invalid save path or internal notification
+    hub.notify(book,"nonexistent-action-for-test")
+    await wait(80)
+    const first=await hub.state(book)
+    assert(first.lastError.length>0,"first state read should expose lastError")
+    const second=await hub.state(book)
+    assert.equal(second.lastError,first.lastError,"lastError must persist across state reads")
+    await hub.clearError(book)
+    const cleared=await hub.state(book)
+    assert.equal(cleared.lastError,"","clear-error should dismiss lastError")
+  }finally{await hub.shutdown()}
+})
+
+test("list returns category counts matching candidate and manual entries",async()=>{
+  const {e}=await knowledge()
+  try{
+    e.updateItem({...itemDefaults,kind:"文风记忆",title:"候选一",text:"减少形容词。",status:"候选"})
+    e.updateItem({...itemDefaults,kind:"作者决定",title:"决定一",text:"保持第三人称。",status:"确认"})
+    const res=e.list({q:""})
+    assert(res.counts)
+    assert(res.counts["候选记忆"]>=1)
+    assert(res.counts["作者决定"]>=1)
+    assert(res.counts["全部记忆"]>=res.counts["候选记忆"])
+    assert(res.counts["参考资料"]>=1)
+  }finally{e.shutdown()}
+})

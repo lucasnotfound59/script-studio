@@ -41,6 +41,49 @@ export type MemoryStats = {
   done: number; total: number; lastError: string; paused: boolean; model: ModelStatus
   settings: MemorySettings; updated: number; running: boolean; backupCount: number
 }
+export type HealthJob = {
+  path: string; kind: string; state: string; error: string; updated: number; tries: number
+  status: "failed" | "stale" | "pending" | "running"
+}
+export type StorageBreakdown = {
+  dbBytes: number; authorMemoryBytes: number; sourcesBytes: number; backupsBytes: number
+}
+export type MemoryHealth = {
+  failed: HealthJob[]; stale: HealthJob[]; pending: HealthJob[]; jobs: HealthJob[]
+  unvectorized: number; spoilerGated: number; storage: StorageBreakdown
+  lastError: string; paused: boolean; updated: number
+  documents: number; chunks: number; embeddings: number; totalVectors: number
+  mode: MemorySettings["mode"]; modelState: ModelStatus["state"]
+}
+export type BackupInfo = { name: string; bytes: number; at: number }
+export type DocAnalysisStatus = {
+  path: string; hash: string; analyzedHash: string; analyzedState: string; status: "none" | "done" | "changed"
+}
+export type DiagnosticReport = {
+  format: "inkwell-diagnostic-1"
+  generatedAt: string
+  projectUuid: string
+  mode: MemorySettings["mode"]
+  settings: {
+    enabled: boolean; mode: MemorySettings["mode"]; dimensions: 512 | 1024
+    method: MemorySettings["method"]; results: number; budget: number
+    keywordWeight: number; semanticWeight: number; adjacent: boolean
+    autoSaveMs: number; editIdleMs: number; vectorIdleMs: number
+    unloadMinutes: number; threads: number; viewpoint: Viewpoint; references: boolean
+    idleAnalysis: boolean; finishAnalysis: boolean; analysisDelay: number; analysisBatch: number
+  }
+  health: {
+    documents: number; chunks: number; embeddings: number; unvectorized: number; spoilerGated: number
+    paused: boolean; hasLastError: boolean; failedCount: number; staleCount: number; pendingCount: number
+    storage: StorageBreakdown
+    failedJobs: { kind: string; status: HealthJob["status"]; tries: number; updated: number; hasError: boolean }[]
+  }
+  model: {
+    state: ModelStatus["state"]; bytes: number; partial: number; verified: boolean; backend: string; threads: number
+  }
+  backupCount: number
+  analysisSummary: Record<string, number>
+}
 export type MemoryItem = {
   id: string; kind: string; title: string; text: string; path: string; version: number
   from: number; to: number; status: string; origin: string; pinned: boolean; character: string

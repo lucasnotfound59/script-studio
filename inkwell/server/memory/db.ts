@@ -7,7 +7,7 @@ import {
 import { join } from "node:path"
 import { z } from "zod"
 import { atomic, Problem } from "../files.ts"
-import { memoryDefaults, memoryKinds, type MemoryItem, type MemorySettings } from "../../shared/memory.ts"
+import { memoryDefaults, memoryKinds, type BackupInfo, type MemoryItem, type MemorySettings, type StorageBreakdown } from "../../shared/memory.ts"
 
 const dbVersion=1
 export const settingsSchema=z.strictObject({
@@ -205,5 +205,27 @@ export class MemoryDB {
     this.restoreData(raw)
   }
   bytes(){ return ["","-shm","-wal"].reduce((n,s)=>n+(lstatSync(this.file+s,{throwIfNoEntry:false})?.size??0),0) }
+  sizeOf(path:string){ return lstatSync(path,{throwIfNoEntry:false})?.size??0 }
+  backupList():BackupInfo[]{
+    return this.backups().map(name=>{
+      const base=join(this.copies,name)
+      const sqlite=join(this.copies,name.replace(/\.json$/,".sqlite"))
+      return { name, bytes:this.sizeOf(base)+this.sizeOf(sqlite), at:Number(name.split("-")[1])||0 }
+    })
+  }
+  storageBreakdown():StorageBreakdown{
+    let backupsBytes=0
+    try{
+      for(const name of readdirSync(this.copies)){
+        backupsBytes+=this.sizeOf(join(this.copies,name))
+      }
+    }catch{backupsBytes=0}
+    return {
+      dbBytes:this.bytes(),
+      authorMemoryBytes:this.sizeOf(this.notes),
+      sourcesBytes:this.sizeOf(join(this.folder,"sources.json")),
+      backupsBytes
+    }
+  }
   close(){ this.sqlite.close() }
 }

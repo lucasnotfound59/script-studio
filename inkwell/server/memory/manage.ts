@@ -226,7 +226,12 @@ export async function memoryRequest(hub:MemoryHub,queue:AnalysisQueue,book:Book,
     }
     case "completed":return queue.complete(book,path)
     case "jobCancel":await queue.cancel(book,z.uuid().parse(data.id));return true
-    case "scan":case "rebuild":case "retry":case "resume":case "pause":case "backups":case "backup":case "export":case "jobs":
+    case "clear-error":await hub.clearError(book);return true
+    case "retry-doc":case "rebuild-doc":{
+      const target=z.string().min(1).max(1000).parse(data.path)
+      return hub.call(book,action,{path:target})
+    }
+    case "scan":case "rebuild":case "rebuild-text":case "rebuild-vectors":case "health":case "diagnostic":case "backup-info":case "doc-status":case "retry":case "resume":case "pause":case "backups":case "backup":case "export":case "jobs":
       return hub.call(book,action)
     default:throw new Problem("不支持的本地记忆操作。")
   }

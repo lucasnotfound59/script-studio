@@ -7,7 +7,7 @@ import { categoryOf, changeSpan, chapter, sliceText, terms, type ImportMark } fr
 import { reusePlan } from "./incremental.ts"
 import { factsFor, keyChange } from "./facts.ts"
 import { title, type DocumentData } from "../../shared/types.ts"
-import { vectorKey, type MemoryItem } from "../../shared/memory.ts"
+import { vectorKey, type HealthJob, type MemoryHealth, type MemoryItem } from "../../shared/memory.ts"
 import { characterPath, type Attribution, type ChangeGroup } from "../../shared/workbench.ts"
 
 const hidden=/^(?:审稿\/(?:历史版本|操作记录|审稿起点|分场确认|验收快照)|[._]|全剧阅读本)|(?:^|\/)导入原件\//
@@ -20,7 +20,7 @@ export function stamp(book:Book,path:string){
   return {stamp:[stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].join(":"),inode:[stat.dev,stat.ino].join(":")}
 }
 const now=()=>Date.now()
-export type IndexJob={ path:string; hash:string; kind:string; state:string; tries:number }
+export type IndexJob={ path:string; hash:string; kind:string; state:string; error?:string; updated?:number; tries:number }
 export type EventDetail=Attribution & {before:string;after:string;from:number;status?:string}
 export type SavedChange={path:string;prior:string;body:string;hash:string;events:ChangeGroup[];actor?:string}
 type ChangeRow={id:string;document_id:string;path:string;at:number;actor:string;operation:string;before_text:string;after_text:string;
@@ -176,6 +176,115 @@ export class KnowledgeIndex {
     this.db.set("paused","false")
     this.scan()
   }
+  rebuildText(){
+    this.db.backup()
+    this.db.transaction(()=>{
+      this.db.run("DELETE FROM search")
+      this.db.run("DELETE FROM chunks")
+      this.db.run("DELETE FROM facts")
+      this.db.run("DELETE FROM indexing_jobs WHERE kind='text'")
+      this.db.run("UPDATE documents SET stamp=''")
+    })
+    this.processed=this.scheduled=0;this.paused=false;this.lastError=""
+    this.db.set("paused","false")
+    this.scan()
+  }
+  rebuildDoc(path:string){
+    const doc=this.db.doc(path)
+    this.db.transaction(()=>{
+      if(doc){
+        for(const c of this.db.all<{rowid:number}>("SELECT rowid FROM chunks WHERE document_id=?",doc.id))this.clearChunk(c.rowid)
+        this.db.run("DELETE FROM facts WHERE document_id=?",doc.id)
+        this.db.run("UPDATE documents SET stamp='' WHERE id=?",doc.id)
+      }
+      this.db.run("DELETE FROM indexing_jobs WHERE path=?",path)
+    })
+    this.paused=false
+    this.db.set("paused","false")
+    this.book.refresh()
+    if(this.book.info.files.includes(path)&&indexable(path)){
+      this.enqueue(path,"",true)
+    }else if(doc){
+      this.invalidate(doc)
+    }
+    if(!this.db.get("SELECT 1 FROM indexing_jobs WHERE state='failed' LIMIT 1"))this.lastError=""
+  }
+  rebuildVectors(){
+    const config=vectorKey(this.db.settings.dimensions)
+    const before=this.db.get<{n:number}>("SELECT count(*) n FROM embeddings WHERE config=?",config)?.n??0
+    this.db.transaction(()=>{
+      this.db.run("DELETE FROM embeddings WHERE config=?",config)
+      this.db.run("DELETE FROM indexing_jobs WHERE kind='vector'")
+    })
+    this.paused=false
+    this.db.set("paused","false")
+    if(!this.db.get("SELECT 1 FROM indexing_jobs WHERE state='failed' LIMIT 1"))this.lastError=""
+    return before
+  }
+  retryDoc(path:string){
+    this.paused=false
+    this.db.set("paused","false")
+    const changed=this.db.run("UPDATE indexing_jobs SET hash='',state='waiting',error='',tries=0,updated=? WHERE path=? AND kind='text'",now(),path)
+    this.db.run("DELETE FROM indexing_jobs WHERE path=? AND kind='vector' AND state='failed'",path)
+    if(!changed.changes){
+      this.book.refresh()
+      if(this.book.info.files.includes(path)&&indexable(path))this.enqueue(path,"",true)
+    }
+    if(!this.db.get("SELECT 1 FROM indexing_jobs WHERE state='failed' LIMIT 1"))this.lastError=""
+  }
+  clearError(){
+    this.lastError=""
+  }
+  health():MemoryHealth{
+    const config=vectorKey(this.db.settings.dimensions)
+    const total=this.db.get<{n:number}>("SELECT count(*) n FROM chunks")?.n??0
+    const embeddings=this.db.get<{n:number}>("SELECT count(*) n FROM chunks c WHERE EXISTS (SELECT 1 FROM embeddings e WHERE e.config=? AND e.hash=c.hash)",config)?.n??0
+    const totalVectors=this.db.get<{n:number}>("SELECT count(*) n FROM embeddings")?.n??0
+    const docs=this.db.docIndex()
+    const docByPath=new Map(docs.map(d=>[d.path,d]))
+    const rawJobs=this.db.all<IndexJob>("SELECT path,kind,hash,state,error,updated,tries FROM indexing_jobs ORDER BY updated DESC")
+    const failed:HealthJob[]=[]
+    const stale:HealthJob[]=[]
+    const pending:HealthJob[]=[]
+    const seen=new Set<string>()
+    for(const j of rawJobs){
+      seen.add(j.path)
+      const doc=docByPath.get(j.path)
+      let status:HealthJob["status"]="pending"
+      if(j.state==="failed")status="failed"
+      else if(j.state==="stale"||(j.hash&&doc&&doc.hash!==j.hash))status="stale"
+      else if(j.state==="running")status="running"
+      const entry:HealthJob={
+        path:j.path,kind:j.kind,state:j.state,error:j.error??"",updated:j.updated??0,tries:j.tries??0,status
+      }
+      if(status==="failed")failed.push(entry)
+      else if(status==="stale")stale.push(entry)
+      else pending.push(entry)
+    }
+    for(const doc of docs){
+      if(seen.has(doc.path))continue
+      let diskStamp:string|undefined
+      try{diskStamp=stamp(this.book,doc.path)?.stamp}catch{diskStamp=undefined}
+      if(!diskStamp || diskStamp!==doc.stamp){
+        stale.push({
+          path:doc.path,kind:"text",state:"stale",
+          error:!diskStamp?"磁盘文件已移动或无法读取":"磁盘内容已变更，待重新同步",
+          updated:doc.updated,tries:0,status:"stale"
+        })
+      }
+    }
+    const manualSecrets=this.db.manual().filter(m=>m.status!=="忽略"&&(m.kind==="秘密"||m.reveal>0||m.knownBy.length>0)).length
+    const factSecrets=this.db.get<{n:number}>("SELECT count(*) n FROM facts WHERE kind='秘密'")?.n??0
+    return {
+      failed,stale,pending,jobs:[...failed,...stale,...pending],
+      unvectorized:Math.max(0,total-embeddings),
+      spoilerGated:manualSecrets+factSecrets,
+      storage:this.db.storageBreakdown(),
+      lastError:this.lastError,paused:this.paused,updated:this.updated,
+      documents:docs.length,chunks:total,embeddings,totalVectors,
+      mode:this.db.settings.mode,modelState:"missing"
+    }
+  }
   retry(){
     this.paused=false;this.lastError=""
     this.db.set("paused","false")
@@ -293,6 +402,7 @@ export class KnowledgeIndex {
     this.processed++
     this.updated=now()
     this.lastChange=now()
+    if(!db.get("SELECT 1 FROM indexing_jobs WHERE state='failed' LIMIT 1"))this.lastError=""
     if(changed)this.epoch++
   }
 

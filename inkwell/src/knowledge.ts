@@ -41,22 +41,23 @@ export function disk(n:number){
   return n>999999999?(n/1e9).toFixed(2)+" GB":n>999999?(n/1e6).toFixed(1)+" MB":n>999?(n/1000).toFixed(1)+" KB":n+" B"
 }
 export function memoryLabel(s?:MemoryStats) {
-  if(!s)return "正在连接知识库"
+  if(!s)return "正在连接作品记忆"
   if(s.paused)return "索引已暂停"
-  if(s.errors||s.lastError)return s.errors?s.errors+" 份文档待同步":"检查知识库"
-  if(s.queued)return "正在更新知识库 "+s.done+"/"+Math.max(s.total,s.queued+s.done)
+  if(s.errors)return s.errors+" 份文档同步失败"
+  if(s.lastError)return "检查作品记忆"
+  if(s.queued)return "正在同步 "+s.done+"/"+Math.max(s.total,s.queued+s.done)
   if(!s.settings.enabled)return "自动检索已关闭"
   if(s.settings.mode==="standard"){
     if(["missing","error","paused","downloading","checking"].includes(s.model.state))return "轻量检索 · 模型未就绪"
     if(s.pendingVectors)return "向量更新 "+s.embeddings+"/"+s.chunks
   }
-  return "知识库已同步"
+  return "作品记忆已同步"
 }
-export function downloadData(raw:string) {
+export function downloadData(raw:string, filename?:string) {
   const url=URL.createObjectURL(new Blob([raw],{type:"application/json"}))
   const a=document.createElement("a")
   a.href=url
-  a.download=(raw.includes("\"rating\"")?"Inkwell-本地反馈-":"Inkwell-作品记忆-")+new Date().toISOString().slice(0,10)+".json"
+  a.download=filename || ((raw.includes("\"rating\"")?"Inkwell-本地反馈-":"Inkwell-作品记忆-")+new Date().toISOString().slice(0,10)+".json")
   a.click()
   window.setTimeout(()=>URL.revokeObjectURL(url),60000)
 }

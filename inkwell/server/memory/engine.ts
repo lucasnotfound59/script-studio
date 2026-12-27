@@ -3,7 +3,7 @@ import { existsSync, lstatSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { z } from "zod"
 import { atomic, hash, Problem } from "../files.ts"
-import { type MemoryItem, type MemorySettings, type MemorySearch, type SourceMap } from "../../shared/memory.ts"
+import { memoryKinds, type DiagnosticReport, type DocAnalysisStatus, type MemoryItem, type MemorySettings, type MemorySearch, type SourceMap } from "../../shared/memory.ts"
 import { itemDefaults, itemSchema, settingsFor, type MemoryDB } from "./db.ts"
 import { chapter, terms, type ImportMark } from "./chunks.ts"
 import { expandEvents, KnowledgeIndex, stamp, type SavedChange, type EventDetail } from "./indexer.ts"
@@ -169,6 +169,104 @@ export class ProjectEngine {
     this.db.run("INSERT OR REPLACE INTO drafts VALUES(?,?,?,?)",path,base,Date.now(),JSON.stringify(changes.slice(-50)))
     this.lastActivity=Date.now()
   }
+  categoryCounts(){
+    const db=this.db,idx=this.index
+    const docs=db.docIndex()
+    const byID=new Map(docs.map(d=>[d.id,d]))
+    const byPath=new Map(docs.map(d=>[d.path,d]))
+    const manual=db.manual()
+    const hidden=new Set(manual.map(r=>r.id))
+    const counts:Record<string,number>={"全部记忆":0,"候选记忆":0,"近期修改":0,"参考资料":0,"待核对":0}
+    for(const k of memoryKinds)counts[k]=0
+    const bump=(item:MemoryItem,own=false)=>{
+      if(!own&&hidden.has(item.id))return
+      if(item.status==="忽略")return
+      let status=item.status
+      if(item.path&&item.version&&(byPath.get(item.path)?.version!==item.version||!!item.sourceHash&&item.sourceHash!==byPath.get(item.path)?.hash)&&item.kind!=="近期修改"){
+        status="失效"
+      }
+      counts[item.kind]=(counts[item.kind]??0)+1
+      if(item.kind!=="参考资料")counts["全部记忆"]++
+      if(status==="候选")counts["候选记忆"]++
+    }
+    for(const item of manual)bump(item,true)
+    for(const item of idx.changes(300))bump(item)
+    for(const row of db.all<{path:string;base:string;events:string}>("SELECT path,base,events FROM drafts")){
+      const doc=byPath.get(row.path)
+      if(!doc||doc.hash!==row.base)continue
+      const n=(JSON.parse(row.events) as EventDetail[]).length
+      counts["近期修改"]+=n
+      counts["全部记忆"]+=n
+    }
+    for(const r of db.all<{body:string}>("SELECT body FROM impacts WHERE state='待核对' ORDER BY rowid DESC LIMIT 500")){
+      bump(JSON.parse(r.body) as MemoryItem)
+    }
+    for(const d of docs.filter(doc=>doc.category==="参考资料")){
+      if(!hidden.has("ref-"+d.id))counts["参考资料"]++
+    }
+    const seen=new Set<string>()
+    for(const row of db.all<{body:string;document_id:string}>("SELECT body,document_id FROM facts ORDER BY rowid DESC")){
+      const d=byID.get(row.document_id)
+      if(!d)continue
+      const item=JSON.parse(row.body) as MemoryItem
+      if(item.kind==="近期修改"||item.kind==="参考资料")continue
+      const key=[d.id,item.kind,item.text].join("\0")
+      if(seen.has(key))continue
+      seen.add(key)
+      bump({...item,version:d.version,path:d.path,chapter:item.chapter||d.chapter})
+    }
+    return counts
+  }
+  health(){
+    const h=this.index.health()
+    return {...h,modelState:this.model.status().state}
+  }
+  diagnostic():DiagnosticReport{
+    const h=this.health()
+    const s=this.db.settings
+    const m=this.model.status()
+    const analysisSummary:Record<string,number>={}
+    for(const row of this.db.all<{state:string;n:number}>("SELECT state,count(*) n FROM analyses GROUP BY state")){
+      analysisSummary[row.state]=row.n
+    }
+    return {
+      format:"inkwell-diagnostic-1",
+      generatedAt:new Date().toISOString(),
+      projectUuid:this.db.uuid,
+      mode:s.mode,
+      settings:{
+        enabled:s.enabled,mode:s.mode,dimensions:s.dimensions,method:s.method,results:s.results,budget:s.budget,
+        keywordWeight:s.keywordWeight,semanticWeight:s.semanticWeight,adjacent:s.adjacent,
+        autoSaveMs:s.autoSaveMs,editIdleMs:s.editIdleMs,vectorIdleMs:s.vectorIdleMs,
+        unloadMinutes:s.unloadMinutes,threads:s.threads,viewpoint:s.viewpoint,references:s.references,
+        idleAnalysis:s.idleAnalysis,finishAnalysis:s.finishAnalysis,analysisDelay:s.analysisDelay,analysisBatch:s.analysisBatch
+      },
+      health:{
+        documents:h.documents,chunks:h.chunks,embeddings:h.embeddings,unvectorized:h.unvectorized,
+        spoilerGated:h.spoilerGated,paused:h.paused,hasLastError:Boolean(h.lastError),
+        failedCount:h.failed.length,staleCount:h.stale.length,pendingCount:h.pending.length,
+        storage:h.storage,
+        failedJobs:h.failed.map(j=>({kind:j.kind,status:j.status,tries:j.tries,updated:j.updated,hasError:Boolean(j.error)}))
+      },
+      model:{
+        state:m.state,bytes:m.bytes,partial:m.partial,verified:m.verified,backend:m.backend,threads:m.threads
+      },
+      backupCount:this.db.backups().length,
+      analysisSummary
+    }
+  }
+  docStatuses():DocAnalysisStatus[]{
+    const docs=this.db.docIndex()
+    const latest=new Map<string,{hash:string;state:string}>()
+    for(const row of this.db.all<{path:string;hash:string;state:string}>("SELECT path,hash,state FROM analyses ORDER BY created DESC")){
+      if(!latest.has(row.path))latest.set(row.path,{hash:row.hash,state:row.state})
+    }
+    return docs.map(d=>{
+      const job=latest.get(d.path)
+      const status:DocAnalysisStatus["status"]=!job?"none":job.state==="done"&&job.hash===d.hash?"done":"changed"
+      return {path:d.path,hash:d.hash,analyzedHash:job?.hash??"",analyzedState:job?.state??"",status}
+    })
+  }
   list(filter:MemorySearch){
     const result=memoryItems(this.index,filter)
     if(filter.kind==="近期修改" && !filter.page){
@@ -184,7 +282,7 @@ export class ProjectEngine {
         }
       }
     }
-    return result
+    return {...result,counts:this.categoryCounts()}
   }
   scope(data:SuggestScope):Scope{
     const s=this.db.settings
@@ -379,6 +477,15 @@ export class ProjectEngine {
       case "pause":idx.paused=true;db.set("paused","true");this.vectors.pause();return true
       case "resume":case "retry":idx.retry();this.vectors.reset();return true
       case "rebuild":this.vectors.reset();idx.rebuild();return true
+      case "rebuild-text":idx.rebuildText();this.vectors.reset();return true
+      case "rebuild-doc":idx.rebuildDoc(path);this.vectors.reset();return true
+      case "rebuild-vectors":{const removed=idx.rebuildVectors();this.vectors.reset();return {removed}}
+      case "retry-doc":idx.retryDoc(path);this.vectors.reset();return this.health()
+      case "clear-error":idx.clearError();return true
+      case "health":return this.health()
+      case "diagnostic":return this.diagnostic()
+      case "backup-info":return db.backupList()
+      case "doc-status":return this.docStatuses()
       case "backup":return db.backup()
       case "backups":return db.backups()
       case "restore":db.restore(String(data.name));this.vectors.reset();return true

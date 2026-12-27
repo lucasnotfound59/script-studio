@@ -1,9 +1,12 @@
-.memory-link { margin-top: 7px; }
+.library .studio-link.memory-link { margin-top: 7px; background: var(--active); color: var(--accent-ink); }
+.library .studio-link.memory-link:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 18%, var(--field)); color: var(--accent-ink); }
 .kb-state { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 3px; }
 .kb-state:hover { color: var(--accent); }
 .editor-foot .save { flex: none; white-space: nowrap; }
 .editor-foot .kb-retry { padding: 2px; font-size: 12px; }
 .context-link { display:flex; flex: none; align-items: center; gap: 7px; margin: 2px 13px 5px; padding: 6px 7px; font-size: 12.5px; color: var(--accent-ink); }
+.context-link.is-stale { color: var(--amber); background: color-mix(in srgb, var(--amber) 9%, transparent); border-radius: var(--radius-control); }
+.context-link.is-stale:hover:not(:disabled) { background: color-mix(in srgb, var(--amber) 15%, transparent); }
 button.kb-state { display:block; }
 .actor-disclosure { color:var(--label); font-size:13px; margin:9px 0; }
 .actor-disclosure summary,.tour-memory summary { color:var(--accent); cursor:pointer; }
@@ -95,6 +98,15 @@ button.kb-state { display:block; }
 .ctx-part .hint { margin-block: 3px; }
 .ctx-part.omitted details { opacity: .58; }
 .ctx-part.omitted summary span { text-decoration: line-through; }
+.bulk-bar {
+  position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 8px 10px; margin-bottom: 10px; background: var(--aside); border: 1px solid var(--line); border-radius: var(--radius-control);
+}
+.health-card { border: 1px solid var(--line); border-radius: 9px; background: var(--field); padding: 12px 14px; margin-bottom: 12px; }
+.health-card h3, .health-card h4 { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--ink); }
+.health-item { display: flex; align-items: flex-start; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.health-item:first-of-type { border-top: 0; padding-top: 4px; }
+.health-item .row { gap: 8px; }
 @media(max-width:1150px){
   .editor-foot { gap: 7px; padding: 0 11px; }
   .editor-foot small { display:none; }
@@ -104,7 +116,7 @@ button.kb-state { display:block; }
   .memory-layout { height: 53vh; }
   .context-link { margin-block: 0; padding-block: 4px; }
   .context-list { max-height: 28vh; }
-  .memory-link { margin-top: 3px; padding-block: 4px; }
+  .library .studio-link.memory-link { margin-top: 3px; padding-block: 4px; }
 }
 @media(max-width:700px){
   .memory-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
