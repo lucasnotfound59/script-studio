@@ -36,15 +36,32 @@ func runNativeChecks(_ web: WKWebView) {
           await until(() => document.querySelector('.tour-services button:last-child[aria-pressed="true"]'), "stay offline")
           button("下一步").click()
           await until(() => button("接受建议"), "rehearsal")
+          const versions = document.querySelectorAll(".rehearsal .variant-picker button")
+          require(versions.length === 3, "three local practice versions")
+          versions[1].click()
+          await until(() => document.querySelector(".practice-sentence ins")?.innerText.includes("短哨"), "compare alternatives")
           button("接受建议").click()
           await until(() => button("撤销练习"), "practice undo")
+          require(document.querySelector(".practice-sentence").innerText.includes("短哨"), "accept only selected alternative")
           button("撤销练习").click()
           await until(() => button("接受建议"), "practice restored")
-          button("结束教程").click()
-          await until(() => !document.querySelector('dialog'), "welcome dismissed")
+          button("开始写作").click()
+          await until(() => !document.querySelector('.tour'), "welcome dismissed")
         }
         await until(() => document.querySelector('.cm-content'), "editor")
         await until(() => !document.querySelector('.composer textarea').disabled, "chat ready")
+        const count = document.querySelector('.composer select[aria-label="方案数量"]')
+        require(count?.value === (first ? "3" : "5"), "per-chat choice count")
+        if (first) {
+          count.value = "5"
+          count.dispatchEvent(new Event("change", {bubbles:true}))
+          await beat()
+          window.inkwellWindow.updateNotice('0.9.1')
+          await until(() => button("有新版本 0.9.1"), "sidebar update link")
+          require(!button("查看更新"), "no automatic toast in pure local mode")
+          window.inkwellWindow.updateNotice('')
+          await until(() => !button("有新版本 0.9.1"), "clear update link")
+        }
         const checks = { isWebKit: /AppleWebKit/.test(navigator.userAgent), privateCookie: !document.cookie.includes("InkwellWindow"), firstRun: !!first,
           origin: location.origin, fit: document.documentElement.scrollWidth <= innerWidth }
         require(checks.privateCookie && checks.fit && checks.isWebKit, "private window")
@@ -56,7 +73,7 @@ func runNativeChecks(_ web: WKWebView) {
           return {...checks, restored: true}
         }
         if (button("查看必读")) {
-          button("查看必读").click()
+          if (!document.querySelector(".reader-layout")) button("查看必读").click()
           await until(() => document.querySelector(".reader-layout"), "reading guide")
           for (let i = 0; i < 10 && button("阅读下一份"); i++) { button("阅读下一份").click(); await beat() }
           button("我已核读，开始写作").click()
@@ -75,8 +92,9 @@ func runNativeChecks(_ web: WKWebView) {
         await until(() => document.querySelector(".save").innerText.includes("已保存"), "save")
         await until(() => document.querySelector(".kb-state")?.innerText.includes("已同步"), "memory index")
         button("作品记忆").click()
-        await until(() => button("近期修改"), "memory navigation")
-        button("近期修改").click()
+        const recent = () => Array.from(document.querySelectorAll(".memory-directory button")).find(el => el.querySelector("span")?.innerText === "近期修改")
+        await until(recent, "memory navigation")
+        recent().click()
         await until(() => document.querySelector("dialog .memory-entry")?.innerText.includes("纸页和潮声"), "current revision in memory")
         button("关闭").click()
         await beat()
@@ -85,8 +103,8 @@ func runNativeChecks(_ web: WKWebView) {
         button("关闭").click()
         await beat()
         button("设置").click()
-        await until(() => button("知识库与本地模型"), "local settings")
-        button("知识库与本地模型").click()
+        await until(() => button("作品记忆设置"), "local settings")
+        button("作品记忆设置").click()
         await until(() => button("本地模型"), "model tab")
         button("本地模型").click()
         await until(() => button("下载模型"), "model not bundled")

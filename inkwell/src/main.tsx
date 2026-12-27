@@ -42,15 +42,47 @@ import "./memory.css"
 const blankSubscribe = () => () => {}
 const zero = () => 0
 
-function ToastStack({ notice, deskNotice, onClearNotice, onClearDeskNotice, dialogKey }: {
+function ToastStack({ notice, deskNotice, onClearNotice, onClearDeskNotice, dialogKey, release }: {
   notice: string; deskNotice: string; onClearNotice: () => void; onClearDeskNotice: () => void; dialogKey?: string
+  release: string
 }) {
   const ref = useRef<HTMLDivElement>(null)
+  const [update, setUpdate] = useState("")
+  useEffect(() => {
+    const key = "updateShown-" + release
+    if (!release || dialogKey || readPref(key, false)) return
+    // Chat and reference pickers own native dialogs outside App's dialog state.
+    // Watch only while an announcement is waiting for one of them to close.
+    const observer = new MutationObserver(() => present())
+    const present = () => {
+      if (document.hidden) return
+      if (document.querySelector("dialog[open]")) {
+        observer.observe(document.body, { subtree: true, childList: true, attributeFilter: ["open"] })
+        return
+      }
+      observer.disconnect()
+      document.removeEventListener("visibilitychange", present)
+      writePref(key, true)
+      setUpdate(release)
+    }
+    document.addEventListener("visibilitychange", present)
+    present()
+    return () => {
+      observer.disconnect()
+      document.removeEventListener("visibilitychange", present)
+      setUpdate("")
+    }
+  }, [release, dialogKey])
+  useEffect(() => {
+    if (!update) return
+    const timer = window.setTimeout(() => setUpdate(""), 12000)
+    return () => clearTimeout(timer)
+  }, [update])
   const items = [
     ...(notice ? [{ id: "app", text: notice, clear: onClearNotice }] : []),
     ...(deskNotice ? [{ id: "desk", text: deskNotice, clear: onClearDeskNotice }] : [])
   ]
-  const visible = items.length > 0
+  const visible = items.length > 0 || !!update
   useEffect(() => {
     const el = ref.current as (HTMLDivElement & { showPopover?: () => void; hidePopover?: () => void }) | null
     if (!el) return
@@ -66,6 +98,14 @@ function ToastStack({ notice, deskNotice, onClearNotice, onClearDeskNotice, dial
     }
   }, [visible, dialogKey])
   return <div ref={ref} popover="manual" className="toast-stack" aria-live="polite">
+    {update && <div className="toast" role="status">
+      <span>Inkwell {update} 已发布</span>
+      <button type="button" className="text-btn" onClick={() => {
+        setUpdate("")
+        notifyWindow("updates")
+      }}>查看更新</button>
+      <Icon label="稍后查看新版" onClick={() => setUpdate("")}><X /></Icon>
+    </div>}
     {items.map(item => <div key={item.id} className="toast" role="status">
       <span>{item.text}</span>
       <Icon label="关闭提示" onClick={item.clear}><X /></Icon>
@@ -578,7 +618,8 @@ function App() {
         setDialog("import")
       }).catch(warn)
     }} />
-    <ToastStack notice={notice} deskNotice={deskNotice} onClearNotice={() => setNotice("")} onClearDeskNotice={() => desk?.alert("")} dialogKey={dialog} />
+    <ToastStack notice={notice} deskNotice={deskNotice} onClearNotice={() => setNotice("")} onClearDeskNotice={() => desk?.alert("")}
+      dialogKey={dialog} release={localOnly || focus || loading ? "" : availableVersion} />
     {dialog === "welcome" && <Welcome book={book} connected={connected} custom={custom} localOnly={localOnly} availableVersion={availableVersion} guided={step === 1} choose={start} issue={startIssue} busy={changing || loading} />}
     {dialog === "tutorial" && book && !loading && <Tutorial book={book} step={step} style={style} change={setStyle} dark={dark} theme={setDark}
       memoryMode={desk?.stats?.settings.mode ?? "light"} openMemoryMode={() => show("memoryMode")}

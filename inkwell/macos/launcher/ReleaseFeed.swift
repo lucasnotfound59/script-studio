@@ -18,18 +18,21 @@ struct AppVersion: Comparable, Sendable, CustomStringConvertible {
 }
 
 enum UpdateIssue: LocalizedError, Equatable {
-    case unavailable, limited, malformed, tooMany, unverified, integrity, unsafeDownload, quarantine, incompatible
+    case unavailable, limited, malformed, tooMany, unverified, incompatible
+    case downloadUnavailable, downloadLimited, integrity, unsafeDownload, quarantine
     var errorDescription: String? {
         switch self {
-        case .unavailable: return "暂时无法连接 GitHub。请检查网络，稍后重新检查。"
-        case .limited: return "GitHub 暂时限制了请求次数。请稍后重试。"
+        case .unavailable: return "暂时无法连接 GitHub 发布信息。请检查网络，稍后重新检查。"
+        case .limited: return "GitHub 暂时限制了更新检查请求次数。请稍后重试。"
         case .malformed: return "没有读到有效的发布信息。请稍后重试。"
         case .tooMany: return "发布列表太长，未能确认最新版本。请前往 GitHub 查看。"
         case .unverified: return "发布页没有匹配的 M 系列安装包或有效校验值。请等待维护者补全。"
-        case .integrity: return "文件大小或 SHA-256 校验不符，已阻止打开。请重新检查更新。"
+        case .incompatible: return "无法确认本机版本，请打开官方发布页核对。"
+        case .downloadUnavailable: return "下载安装包时连接中断或 GitHub 下载服务暂不可用。已保留进度，可点击「继续下载 / 重试」。"
+        case .downloadLimited: return "GitHub 下载服务暂时限制了请求次数。已保留进度，请稍后继续下载。"
+        case .integrity: return "文件大小或 SHA-256 校验不符，已删除损坏的临时文件并阻止打开。请重新下载。"
         case .unsafeDownload: return "下载来源与预期不符，已停止更新。"
         case .quarantine: return "未能保留 macOS 下载安全标记。请从 GitHub 发布页手动下载。"
-        case .incompatible: return "无法确认本机版本，请打开官方发布页核对。"
         }
     }
 }
@@ -97,11 +100,11 @@ struct ReleaseFeed {
                 "github-releases.githubusercontent.com"].contains(host)
     }
 
-    static func checkStatus(_ http: HTTPURLResponse) throws {
+    static func checkStatus(_ http: HTTPURLResponse, download: Bool = false) throws {
         switch http.statusCode {
         case 200: return
-        case 403, 429: throw UpdateIssue.limited
-        default: throw UpdateIssue.unavailable
+        case 403, 429: throw download ? UpdateIssue.downloadLimited : UpdateIssue.limited
+        default: throw download ? UpdateIssue.downloadUnavailable : UpdateIssue.unavailable
         }
     }
 
@@ -139,9 +142,35 @@ struct ReleaseFeed {
         throw UpdateIssue.tooMany
     }
 
+    private static func matchesContentRange(_ header: String?, offset: Int64, total: Int64) -> Bool {
+        guard let header = header?.trimmingCharacters(in: .whitespaces), header.hasPrefix("bytes ") else { return false }
+        let spec = header.dropFirst("bytes ".count)
+        let pieces = spec.split(separator: "/", maxSplits: 1)
+        guard pieces.count == 2 else { return false }
+        let bounds = pieces[0].split(separator: "-", maxSplits: 1)
+        guard bounds.count == 2, let start = Int64(bounds[0]), start == offset else { return false }
+        if pieces[1] != "*" {
+            guard let declaredTotal = Int64(pieces[1]), declaredTotal == total else { return false }
+        }
+        return true
+    }
+
+    private static func strongETag(_ http: HTTPURLResponse) -> String? {
+        guard let raw = http.value(forHTTPHeaderField: "ETag")?.trimmingCharacters(in: .whitespaces),
+              !raw.isEmpty, !raw.hasPrefix("W/") else { return nil }
+        return raw
+    }
+
+    private static func removePartial(_ part: URL, etag: URL) {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: part.path) { try? fm.removeItem(at: part) }
+        if fm.fileExists(atPath: etag.path) { try? fm.removeItem(at: etag) }
+    }
+
     /// Only an explicit button press starts this transfer. No downloaded code is run here.
     static func download(_ release: MacRelease, using session: URLSession, root: URL,
-                         progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+                         progress: @escaping @Sendable (Int64, Int64) -> Void,
+                         onVerifying: (@Sendable () -> Void)? = nil) async throws -> URL {
         let fm = FileManager.default
         var folder = root.appendingPathComponent(release.sha256, isDirectory: true)
         var file = folder.appendingPathComponent(release.filename)
@@ -157,14 +186,176 @@ struct ReleaseFeed {
                 file = folder.appendingPathComponent(release.filename)
             }
         }
-        let policy = TransferPolicy(asset: release, progress: progress)
-        let (temp, response) = try await session.download(for: URLRequest(url: release.url), delegate: policy)
-        defer { if fm.fileExists(atPath: temp.path) { try? fm.removeItem(at: temp) } }
-        guard let http = response as? HTTPURLResponse, let final = http.url,
-              allowedAssetURL(final, original: release.url) else { throw UpdateIssue.unsafeDownload }
-        try checkStatus(http)
-        try Task.checkCancellation()
-        try await verifyBytes(temp, release: release)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let part = root.appendingPathComponent(release.sha256 + ".part")
+        let etagFile = root.appendingPathComponent(release.sha256 + ".etag")
+        var didRestart = false
+
+        while true {
+            var existingSize: Int64 = 0
+            if fm.fileExists(atPath: part.path) {
+                var partRef = part
+                partRef.removeAllCachedResourceValues()
+                let attrs = try? partRef.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+                if attrs?.isRegularFile == true, attrs?.isSymbolicLink != true, let size = attrs?.fileSize {
+                    existingSize = Int64(size)
+                } else {
+                    removePartial(part, etag: etagFile)
+                }
+            }
+            if existingSize > release.size || existingSize < 0 {
+                removePartial(part, etag: etagFile)
+                existingSize = 0
+            }
+            if existingSize == release.size {
+                onVerifying?()
+                do {
+                    try await verifyBytes(part, release: release)
+                    return try finalize(part: part, etag: etagFile, folder: folder, file: file, release: release)
+                } catch is CancellationError { throw CancellationError() }
+                catch {
+                    removePartial(part, etag: etagFile)
+                    if didRestart { throw UpdateIssue.integrity }
+                    didRestart = true
+                    existingSize = 0
+                }
+            }
+
+            var request = URLRequest(url: release.url)
+            if existingSize > 0 {
+                request.setValue("bytes=\(existingSize)-", forHTTPHeaderField: "Range")
+                if let savedETag = try? String(contentsOf: etagFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
+                   !savedETag.isEmpty {
+                    request.setValue(savedETag, forHTTPHeaderField: "If-Range")
+                }
+            }
+
+            let policy = TransferPolicy(asset: release)
+            let bytes: URLSession.AsyncBytes
+            let response: URLResponse
+            do {
+                (bytes, response) = try await session.bytes(for: request, delegate: policy)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let urlError as URLError {
+                if urlError.code == .cancelled { throw CancellationError() }
+                throw UpdateIssue.downloadUnavailable
+            }
+
+            guard let http = response as? HTTPURLResponse, let final = http.url,
+                  allowedAssetURL(final, original: release.url) else { throw UpdateIssue.unsafeDownload }
+            if (300...399).contains(http.statusCode) {
+                throw UpdateIssue.unsafeDownload
+            }
+            if http.statusCode == 416 && existingSize > 0 && !didRestart {
+                removePartial(part, etag: etagFile)
+                didRestart = true
+                continue
+            }
+
+            let resumed: Bool
+            if http.statusCode == 206 && existingSize > 0 {
+                guard matchesContentRange(http.value(forHTTPHeaderField: "Content-Range"), offset: existingSize, total: release.size) else {
+                    removePartial(part, etag: etagFile)
+                    if didRestart { throw UpdateIssue.integrity }
+                    didRestart = true
+                    continue
+                }
+                if http.expectedContentLength > 0 && existingSize + http.expectedContentLength > release.size {
+                    removePartial(part, etag: etagFile)
+                    throw UpdateIssue.integrity
+                }
+                resumed = true
+            } else if http.statusCode == 200 {
+                if http.expectedContentLength > 0 && http.expectedContentLength > release.size {
+                    removePartial(part, etag: etagFile)
+                    throw UpdateIssue.integrity
+                }
+                resumed = false
+                if let tag = strongETag(http) {
+                    try? Data(tag.utf8).write(to: etagFile, options: .atomic)
+                } else if fm.fileExists(atPath: etagFile.path) {
+                    try? fm.removeItem(at: etagFile)
+                }
+            } else {
+                try checkStatus(http, download: true)
+                throw UpdateIssue.downloadUnavailable
+            }
+
+            let handle: FileHandle
+            if resumed {
+                handle = try FileHandle(forUpdating: part)
+                try handle.seekToEnd()
+            } else {
+                fm.createFile(atPath: part.path, contents: nil, attributes: [.posixPermissions: 0o600])
+                handle = try FileHandle(forWritingTo: part)
+            }
+            defer { try? handle.close() }
+
+            var received: Int64 = resumed ? existingSize : 0
+            let expected: Int64 = release.size
+            let reportStep = max(Int64(1), min(Int64(65_536), release.size / 16))
+            var lastReported = received
+            var buffer = Data()
+            buffer.reserveCapacity(65_536)
+            if received > 0 { progress(received, expected) }
+
+            do {
+                for try await byte in bytes {
+                    buffer.append(byte)
+                    received += 1
+                    if received > release.size {
+                        try? handle.close()
+                        removePartial(part, etag: etagFile)
+                        throw UpdateIssue.integrity
+                    }
+                    if buffer.count >= 65_536 {
+                        try Task.checkCancellation()
+                        try handle.write(contentsOf: buffer)
+                        buffer.removeAll(keepingCapacity: true)
+                    }
+                    if received - lastReported >= reportStep {
+                        lastReported = received
+                        progress(received, expected)
+                    }
+                }
+                if !buffer.isEmpty {
+                    try Task.checkCancellation()
+                    try handle.write(contentsOf: buffer)
+                    buffer.removeAll(keepingCapacity: true)
+                }
+                try handle.synchronize()
+            } catch let issue as UpdateIssue {
+                throw issue
+            } catch is CancellationError {
+                if !buffer.isEmpty { try? handle.write(contentsOf: buffer); try? handle.synchronize() }
+                throw CancellationError()
+            } catch let urlError as URLError {
+                if !buffer.isEmpty { try? handle.write(contentsOf: buffer); try? handle.synchronize() }
+                if urlError.code == .cancelled { throw CancellationError() }
+                throw UpdateIssue.downloadUnavailable
+            } catch {
+                if !buffer.isEmpty { try? handle.write(contentsOf: buffer); try? handle.synchronize() }
+                throw error
+            }
+            try? handle.close()
+            progress(received, expected)
+            try Task.checkCancellation()
+            onVerifying?()
+            do {
+                try await verifyBytes(part, release: release)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                removePartial(part, etag: etagFile)
+                throw error
+            }
+            return try finalize(part: part, etag: etagFile, folder: folder, file: file, release: release)
+        }
+    }
+
+    private static func finalize(part: URL, etag: URL, folder: URL, file: URL, release: MacRelease) throws -> URL {
+        let fm = FileManager.default
         try fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         var origin = URLResourceValues()
         origin.quarantineProperties = [
@@ -174,18 +365,21 @@ struct ReleaseFeed {
             kLSQuarantineAgentNameKey as String: "Inkwell"
         ]
         do {
-            var location = temp
+            var location = part
             try location.setResourceValues(origin)
-            try checkQuarantine(temp)
+            try checkQuarantine(part)
         } catch { throw UpdateIssue.quarantine }
         try Task.checkCancellation()
-        try fm.moveItem(at: temp, to: file)
+        try fm.moveItem(at: part, to: file)
+        if fm.fileExists(atPath: etag.path) { try? fm.removeItem(at: etag) }
         try checkQuarantine(file)
         return file
     }
 
     static func checkQuarantine(_ url: URL) throws {
-        guard try url.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties != nil else {
+        var fresh = url
+        fresh.removeAllCachedResourceValues()
+        guard try fresh.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties != nil else {
             throw UpdateIssue.quarantine
         }
     }
@@ -196,7 +390,9 @@ struct ReleaseFeed {
     }
 
     static func verifyBytes(_ file: URL, release: MacRelease) async throws {
-        let props = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        var fresh = file
+        fresh.removeAllCachedResourceValues()
+        let props = try fresh.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard props.isRegularFile == true, props.isSymbolicLink != true,
               props.fileSize == Int(release.size), release.size >= 512 else { throw UpdateIssue.integrity }
         let stream = try FileHandle(forReadingFrom: file)
@@ -217,12 +413,10 @@ struct ReleaseFeed {
     }
 }
 
-private final class TransferPolicy: NSObject, URLSessionDownloadDelegate {
+private final class TransferPolicy: NSObject, URLSessionTaskDelegate {
     let asset: MacRelease?
-    let progress: @Sendable (Double) -> Void
-    init(asset: MacRelease? = nil, progress: @escaping @Sendable (Double) -> Void = { _ in }) {
+    init(asset: MacRelease? = nil) {
         self.asset = asset
-        self.progress = progress
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
@@ -231,15 +425,5 @@ private final class TransferPolicy: NSObject, URLSessionDownloadDelegate {
             return
         }
         completionHandler(request)
-    }
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
-                    totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        guard let asset else { return }
-        guard totalBytesWritten <= asset.size, totalBytesExpectedToWrite <= asset.size else { downloadTask.cancel(); return }
-        let percent = totalBytesWritten * 100 / asset.size
-        if percent > (totalBytesWritten - bytesWritten) * 100 / asset.size { progress(Double(percent) / 100) }
-    }
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        // URLSession's async download API supplies the completed temporary URL to the caller.
     }
 }

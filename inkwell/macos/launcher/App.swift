@@ -12,6 +12,7 @@ final class InkwellApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     private var ready = false
     private var closing = false
     private var reporting = false
+    private static let themeKey = "LastWebTheme"
     private let service = LocalService()
     private let updates = Updates()
 
@@ -37,7 +38,7 @@ final class InkwellApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                           backing: .buffered, defer: false)
         window.minSize = NSSize(width: 920, height: 610)
         window.title = "Inkwell"
-        window.backgroundColor = NSColor(srgbRed: 0.98, green: 0.98, blue: 0.96, alpha: 1)
+        applyTheme(UserDefaults.standard.string(forKey: Self.themeKey) ?? "light", persist: false)
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
@@ -124,6 +125,12 @@ final class InkwellApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             decisionHandler(.download)
             return
         }
+        if navigationAction.targetFrame?.isMainFrame == false &&
+           location?.absoluteString == "about:srcdoc" &&
+           isLocal(navigationAction.sourceFrame.request.url) {
+            decisionHandler(.allow)
+            return
+        }
         decisionHandler(isLocal(location) && navigationAction.targetFrame?.isMainFrame == true ? .allow : .cancel)
     }
 
@@ -194,6 +201,11 @@ final class InkwellApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, isLocal(message.frameInfo.request.url),
               let item = message.body as? [String: String], let action = item["action"] else { return }
+        #if INKWELL_QA
+        let offline = item["value"] != "online" || ProcessInfo.processInfo.environment["INKWELL_QA_OFFLINE"] == "1"
+        #else
+        let offline = item["value"] != "online"
+        #endif
         switch action {
         #if INKWELL_QA
         case "stage":
@@ -202,16 +214,16 @@ final class InkwellApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         case "ready":
             ready = true
             spinner.stopAnimation(nil)
-            updates.start(offline: item["value"] != "online")
+            updates.start(offline: offline)
             #if INKWELL_QA
             runNativeChecks(web)
             #endif
         case "title":
             if let title = item["value"] { window.title = String(title.prefix(160)) }
         case "theme":
-            window.appearance = NSAppearance(named: item["value"] == "dark" ? .darkAqua : .aqua)
+            applyTheme(item["value"] == "dark" ? "dark" : "light", persist: true)
         case "networkMode":
-            if ready { updates.setOffline(item["value"] != "online") }
+            if ready { updates.setOffline(offline) }
         case "updates":
             updates.present(checkNow: false)
         case "codexHelp":
@@ -230,14 +242,41 @@ final class InkwellApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         return false
     }
 
+    private func applyTheme(_ value: String, persist: Bool) {
+        let isDark = value == "dark"
+        if persist {
+            UserDefaults.standard.set(isDark ? "dark" : "light", forKey: Self.themeKey)
+        }
+        let appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+        window?.appearance = appearance
+        window?.backgroundColor = isDark
+            ? NSColor(srgbRed: 0x22 / 255.0, green: 0x25 / 255.0, blue: 0x23 / 255.0, alpha: 1)
+            : NSColor(srgbRed: 0xfc / 255.0, green: 0xfb / 255.0, blue: 0xf7 / 255.0, alpha: 1)
+        updates.setAppearance(appearance)
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if closing { return .terminateLater }
         guard ready, web != nil else { return .terminateNow }
         closing = true
+        var settled = false
+        let timeout = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !settled else { return }
+                settled = true
+                let allow = self.confirmExit("无法确认保存状态", "编辑窗口在 5 秒内未响应，直接退出可能丢失未保存的输入。", "仍要退出")
+                self.closing = false
+                sender.reply(toApplicationShouldTerminate: allow)
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: timeout)
         // Start the WebKit request before returning to AppKit's termination
         // run loop. A main-actor task queued from a menu callback can stall
         // until the modal loop has already received a reply.
         web.callAsyncJavaScript("return await window.inkwellWindow.prepareClose()", in: nil, in: .page) { [weak self] result in
+            timeout.cancel()
+            guard !settled else { return }
+            settled = true
             guard let self else { sender.reply(toApplicationShouldTerminate: false); return }
             let allow: Bool
             switch result {
