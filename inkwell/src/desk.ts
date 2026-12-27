@@ -7,9 +7,10 @@ import { api, ApiError, stream, errorText } from "./api.ts"
 import { emitPluginEvent, hasSubscribedPlugin, isSha256Hex, sha256Hex } from "./plugins.ts"
 import { aiAction, makeEditor, markReviews, setLocked } from "./editor.ts"
 import { AutoSave, channelStore, type Conversation } from "./storage.ts"
-import { applicable, move, reconcile } from "../shared/edits.ts"
+import { applicable, move, reconcile, variantId, withVariant } from "../shared/edits.ts"
+import { discussionText, optionCount } from "../shared/choices.ts"
 import {
-  hanCount, maxContext, type AuditableContextPart, type ChatEntry, type ContextSummary,
+  defaultChoiceCount, hanCount, maxContext, type AuditableContextPart, type ChatEntry, type ChoiceCount, type ContextSummary,
   type Destination, type Transfer, type DocumentData, type Frame, type Mode,
   type Policy, type Project, type RequestBody
 } from "../shared/types.ts"
@@ -159,6 +160,16 @@ export class Desk {
   }
   get policy() { return this.session.policy }
   set policy(v: Policy) { this.session.policy = v; this.persist() }
+  get choiceCount() { return this.session.choiceCount ?? defaultChoiceCount }
+  set choiceCount(value: ChoiceCount) {
+    if (value === this.choiceCount) return
+    this.session.choiceCount = value
+    // Keep the server-side guard until the author approves the new context.
+    this.choices.set(this.conversation, { ...this.choice, allowBatch: undefined })
+    this.previewMeta.delete(this.conversation)
+    this.persist()
+    this.refresh()
+  }
   get job() { return this.jobs.get(this.conversation) }
   get running() { return this.jobs.size }
   isRunning(id: string) { return this.jobs.has(id) }
@@ -376,12 +387,12 @@ export class Desk {
       const historical = tr.isUserEvent("undo") || tr.isUserEvent("redo")
       const undoLabel = tr.isUserEvent("undo") ? "撤销" : "重做"
       let by: Attribution = authorEdit
-      if (action && owner && !historical) by = {
+      if (action && target && owner && !historical) by = {
         kind: "agent", label: (this.custom?.model ?? "Codex").slice(0, 42) + " · " + owner.name, channel: owner.id,
-        proposal:action.id,request:request?.prompt,provider:this.route,model:request?.model?.slice(0,240),reason:request?.reply.slice(0,4000),
+        proposal:action.proposal,request:request?.prompt,provider:this.route,model:request?.model?.slice(0,240),reason:(target.reason || request?.reply)?.slice(0,4000),
         action: request?.policy === "direct" ? "直接编辑" : "采纳建议"
       }
-      else if (historical) by = { ...authorEdit,proposal:action?.id,channel:owner?.id, action: undoLabel + (owner ? " · " + owner.name : "") }
+      else if (historical) by = { ...authorEdit,proposal:action?.proposal,channel:owner?.id, action: undoLabel + (owner ? " · " + owner.name : "") }
       else if (this.restoreAction) by = { ...authorEdit, action: this.restoreAction }
       const patches: Patch[] = []
       tr.changes.iterChanges((from, to, start, _end, inserted) => {
@@ -394,6 +405,13 @@ export class Desk {
       const shouldEmit = hasSubscribedPlugin(this.book.id, "suggestion")
       const shouldTrackParagraph = hasSubscribedPlugin(this.book.id, "document")
       const decidedEvents: Array<Parameters<typeof emitPluginEvent>[1]> = []
+      if (shouldEmit && historical && action && !target) {
+        // A provider switch can unload the chat without removing editor history.
+        decidedEvents.push({
+          type: "suggestion.decided", at: Date.now(), projectId: this.book.id, path: this.path,
+          suggestionId: action.proposal, decision: action.accepted ? "redone" : "undone"
+        })
+      }
       for (const m of this.entries) {
         if (!m.reviews.length) continue
         m.reviews = m.reviews.map(r => {
@@ -409,7 +427,7 @@ export class Desk {
                 at: Date.now(),
                 projectId: this.book.id,
                 path: this.path,
-                suggestionId: r.id,
+                suggestionId: action.proposal,
                 decision,
                 beforeText: action.accepted ? r.original : r.replacement,
                 afterText: action.accepted ? r.replacement : r.original,
@@ -429,7 +447,7 @@ export class Desk {
               at: Date.now(),
               projectId: this.book.id,
               path: this.path,
-              suggestionId: r.id,
+              suggestionId: variantId(r),
               decision: "conflict",
               from: moved.from,
               to: moved.to,
@@ -466,6 +484,20 @@ export class Desk {
     const r = this.reviews.find(r => r.id === id)
     if (r && r.state !== "invalid") this.view.dispatch({ effects: EditorView.scrollIntoView(r.from, { y: "center" }) })
   }
+  chooseVariant(id: string, index: number) {
+    if (this.closed || this.applying) return
+    const entry = this.entries.find(m => m.reviews.some(r => r.id === id))
+    if (!entry || entry.inFlight) return
+    const position = entry.reviews.findIndex(r => r.id === id)
+    const review = entry.reviews[position]
+    if (review.state !== "pending" && review.state !== "conflict" && review.state !== "invalid") return
+    const selected = withVariant(review, index)
+    if (selected === review) return
+    entry.reviews[position] = selected
+    this.paint()
+    this.persist()
+    this.refresh()
+  }
   reject(id: string) {
     const r = this.reviews.find(r => r.id === id)
     if (!r || r.state !== "pending") return
@@ -473,17 +505,17 @@ export class Desk {
     const entry=this.entries.find(m=>m.reviews.includes(r))
     void api("memory",{...this.file.ref,action:"event",event:{before:r.original,after:r.replacement,action:"拒绝建议",
       from:Math.max(0,r.from),provider:this.route,model:entry?.model,channel:entry?.channel,request:entry?.prompt,
-      proposal:r.id,reason:entry?.reply.slice(0,4000)}}).catch(error=>this.alert("已拒绝建议，记忆记录失败。"+errorText(error)))
+      proposal:variantId(r),reason:(r.reason || entry?.reply)?.slice(0,4000)}}).catch(error=>this.alert("已拒绝建议，记忆记录失败。"+errorText(error)))
     if (hasSubscribedPlugin(this.book.id, "suggestion")) {
       void emitPluginEvent(this.book.id, {
         type: "suggestion.decided",
         at: Date.now(),
         projectId: this.book.id,
         path: this.path,
-        suggestionId: r.id,
+        suggestionId: variantId(r),
         decision: "rejected",
         beforeText: r.original,
-        afterText: r.replacement,
+        afterText: r.original,
         from: Math.max(0, r.from),
         to: Math.max(0, r.to),
         paragraphFrom: Math.max(0, r.paragraphFrom),
@@ -500,7 +532,7 @@ export class Desk {
     if (!r || !["conflict", "invalid"].includes(r.state)) return
     const wasConflict = r.state === "conflict"
     const priorNote = r.note
-    r.state = "rejected"
+    r.state = "dismissed"
     r.note = r.note || (wasConflict ? "已保留当前版本" : "已收起")
     if (hasSubscribedPlugin(this.book.id, "suggestion")) {
       void emitPluginEvent(this.book.id, {
@@ -508,8 +540,9 @@ export class Desk {
         at: Date.now(),
         projectId: this.book.id,
         path: this.path,
-        suggestionId: r.id,
-        decision: "dismissed",
+        suggestionId: variantId(r),
+        // Closing an unsafe proposal is not a preference for the original.
+        decision: wasConflict ? "conflict" : "invalid",
         reason: priorNote || (wasConflict ? "conflict" : "invalid"),
         from: Math.max(0, r.from),
         to: Math.max(0, r.to),
@@ -586,7 +619,7 @@ export class Desk {
               at: Date.now(),
               projectId: this.book.id,
               path: this.path,
-              suggestionId: proposal.id,
+              suggestionId: variantId(proposal),
               decision: "invalid",
               reason: proposal.note,
               from: Math.max(0, proposal.from),
@@ -612,7 +645,7 @@ export class Desk {
             at: Date.now(),
             projectId: this.book.id,
             path: this.path,
-            suggestionId: review.id,
+            suggestionId: variantId(review),
             decision: "conflict",
             reason: "应用前检测到正文变化或冲突。",
             from: Math.max(0, review.from),
@@ -627,7 +660,7 @@ export class Desk {
       }
       const changes = this.view.state.changes({ from: review.from, to: review.to, insert: review.replacement })
       const scroll = this.view.scrollSnapshot().map(changes)
-      const effect = aiAction.of({ id, accepted: true })
+      const effect = aiAction.of({ id, proposal: variantId(review), accepted: true })
       this.view.dispatch({
         changes, effects: effect, annotations: isolateHistory.of("full"),
         userEvent: "input.inkwell"
@@ -681,10 +714,10 @@ export class Desk {
     const turns:HistoryTurn[]=session.log.filter(m=>!m.error&&!m.stopped&&!m.inFlight&&!m.stale&&m.identity===this.gate.identity&&
       m.continuity===last?.continuity&&(m.role||"")===session.role).slice(-6).flatMap(m=>[
         {role:"user" as const,content:m.prompt.slice(0,8000)},
-        {role:"assistant" as const,content:m.reviews.length||m.currentHash!==last?.currentHash?"（历史稿件已变化，须以当前正文为准。）":m.reply.slice(0,8000)}
+        {role:"assistant" as const,content:m.reviews.length||m.currentHash!==last?.currentHash?"（历史稿件已变化，须以当前正文为准。）":discussionText(m).slice(0,8000)}
       ])
     const req:RequestBody={
-      ...this.file.ref,...frame,prompt,mode:this.mode,policy:this.readOnly?"advice":policy,provider:this.route,
+      ...this.file.ref,...frame,prompt,mode:this.mode,policy:this.readOnly?"advice":policy,provider:this.route,choiceCount:this.choiceCount,
       excerpts:session.excerpts,refs:[...this.refs],conversation:session.id,role:session.role,gate:this.gate.identity,
       context:{...choice,cursor:head,baseHash:this.file.saving?undefined:this.file.disk.hash,liveActions:this.file.actions,dirty:this.file.dirty,priorHash:last?.currentHash,priorScope:last?.continuity,
         history:!this.custom && session.log.length ? turns:undefined}
@@ -750,7 +783,8 @@ export class Desk {
     const providerLabel = this.route === "antigravity" ? (this.custom?.model || "Gemini") : this.custom ? this.custom.model : "Codex"
     const job: Job = { frame, changes: [], controller: new AbortController(), status: "准备发送…", preview: "" }
     this.jobs.set(session.id, job)
-    const entry: ChatEntry = { id: crypto.randomUUID(), prompt, reply: "", policy: req.policy, refs: req.refs, reviews: [], provider: providerLabel }
+    const entry: ChatEntry = { id: crypto.randomUUID(), prompt, reply: "", policy: req.policy,
+      choiceCount: optionCount(req), refs: req.refs, reviews: [], provider: providerLabel }
     entry.role = session.role
     entry.sentAt = session.updated = Date.now()
     entry.inFlight = true
@@ -798,6 +832,7 @@ export class Desk {
         response.answer.reply+="\n\n有引用资料正在修改。请先核对最新版本，再重新生成。"
       }
       entry.reply = response.answer.reply
+      entry.ideas = response.answer.ideas
       entry.stale=response.answer.version!==frame.version
       entry.model = response.model
       if (req.policy !== "advice") {
@@ -812,14 +847,14 @@ export class Desk {
             : isSha256Hex(this.file.disk.hash) && !this.file.dirty
               ? Promise.resolve(this.file.disk.hash)
               : sha256Hex(frame.text)
-          const reviewsSnapshot = entry.reviews.map(r => {
+          const reviewsSnapshot = entry.reviews.flatMap(r => {
             const from = Math.max(0, Math.min(r.from, currentText.length))
             const to = Math.max(from, Math.min(r.to, currentText.length))
-            return {
-              id: r.id,
+            return (r.variants ?? [{ text: r.replacement }]).map((option, index) => ({
+              id: variantId(r, index),
               line: Math.max(0, r.line),
               original: r.original,
-              replacement: r.replacement,
+              replacement: option.text,
               from,
               to,
               paragraphFrom: Math.max(0, Math.min(r.paragraphFrom, currentText.length)),
@@ -828,7 +863,7 @@ export class Desk {
               note: r.note,
               contextBefore: currentText.slice(Math.max(0, from - 300), from),
               contextAfter: currentText.slice(to, Math.min(currentText.length, to + 300))
-            }
+            }))
           })
           void baseHashPromise.then(baseHash => emitPluginEvent(projectId, {
             type: "suggestion.proposed",

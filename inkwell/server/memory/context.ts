@@ -2,6 +2,7 @@ import { currentGuard } from "./ages.ts"
 import { randomUUID } from "node:crypto"
 import { type Book, hash, Problem } from "../files.ts"
 import { instructions, promptFor } from "../protocol.ts"
+import { optionCount } from "../../shared/choices.ts"
 import { type ContextBundle, type HistoryTurn, type MemoryItem, memoryDefaults } from "../../shared/memory.ts"
 import type { Gate } from "../../shared/workbench.ts"
 import { maxContext, type AuditableContextPart, type RequestBody } from "../../shared/types.ts"
@@ -102,6 +103,7 @@ export async function assemble(hub:MemoryHub,book:Book,ask:RequestBody,gate:Gate
   add("style","写作规则",gate.stage,gate.prompt,true,"作品提示词与当前步骤")
   if(ask.role)add("role","对话分工","当前对话",ask.role,true,"此对话的分工")
   add("request","本次要求","作者",ask.prompt,true,"当前请求")
+  add("choices","本次要求","创作方案数量",optionCount(ask)+" 版",true,"每处改稿或讨论的方案数，事实核对不受此限制")
   for(const item of gate.docs){
     if(item.missing || item.text==null)throw new Problem("未能完整读取必读资料「"+item.path+"」。")
     const disclosed=scope.view==="character"&&scope.character===choice.character&&!scope.studio

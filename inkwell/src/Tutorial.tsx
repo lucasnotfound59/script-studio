@@ -7,6 +7,7 @@ import { fonts, initialType } from "./Typography.tsx"
 import { desktop, notifyWindow } from "./native.ts"
 import { errorText } from "./api.ts"
 import { Modal } from "./ui.tsx"
+import { VariantButtons } from "./WritingChoices.tsx"
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
 const undoShortcut = isMac ? "⌘Z" : "Ctrl+Z"
@@ -21,13 +22,22 @@ type Props = {
   defer?: () => void
 }
 
+const practiceChoices = [
+  { title: "留白", text: "雾还没有散。" },
+  { title: "听觉", text: "雾里传来一声短哨。" },
+  { title: "细节", text: "缆绳上凝着一排细小的水珠。" }
+]
+
 function Rehearsal() {
   const [practice, setPractice] = useState<"pending" | "accepted" | "rejected">("pending")
+  const [variant, setVariant] = useState(0)
+  const chosen = practiceChoices[variant].text
   return <div className="rehearsal">
-    <div className="row"><b>试一次审阅</b><small>本地练习，不改原稿，不调用 AI 助手</small></div>
+    <div className="row"><b>挑一种写法，再试着接受</b><small>本地练习，不改原稿，不调用 AI 助手</small></div>
+    {practice === "pending" && <VariantButtons options={practiceChoices} selected={variant} onChoose={setVariant} />}
     <div className="practice-sentence">渡船靠岸的时候，
-      {practice === "pending" ? <><del>雾很大。</del><ins>雾还没有散。</ins></> :
-        practice === "accepted" ? "雾还没有散。" : "雾很大。"}
+      {practice === "pending" ? <><del>雾很大。</del><ins>{chosen}</ins></> :
+        practice === "accepted" ? chosen : "雾很大。"}
     </div>
     <div className="row">{practice === "pending" ? <>
       <button className="quiet" onClick={() => setPractice("accepted")}><Check />接受建议</button>
@@ -118,7 +128,7 @@ export function Tutorial(p: Props) {
               <span><b>Google 或自定义 API</b><small>选择 Antigravity、Gemini App 或自己的服务。可能单独计费。</small></span>
               {custom ? <CircleCheck /> : <ArrowRight />}</button>
             <button disabled={busy} aria-pressed={p.localOnly && !custom} onClick={() => void use("local")}>
-              <span><b>纯本地写作</b><small>不连接 AI 助手，下次启动也不检查登录。以后可从右上角连接。</small></span>
+              <span><b>纯本地写作</b><small>暂停自动检查新版，不连接 AI 助手，下次启动也不检查登录。以后可从右上角连接。</small></span>
               {p.localOnly && !custom ? <CircleCheck /> : <CloudOff />}</button>
           </div>
           {busy && <p role="status" className="hint">正在检查连接…</p>}

@@ -11,6 +11,8 @@ import {
   ThumbsUp, ThumbsDown, RotateCcw, ScrollText
 } from "lucide-react"
 import { Conversations } from "./Conversations.tsx"
+import { ChoiceCountMenu, IdeaList, OtherVersions, VariantPicker } from "./WritingChoices.tsx"
+import { variantId, variantIndex } from "../shared/edits.ts"
 import { AssistantMark, Buttons, Icon, Modal } from "./ui.tsx"
 import { hanCount, title, type Policy, type Review, type DocumentData, type ChatEntry, type ContextSummary } from "../shared/types.ts"
 import type { Desk } from "./desk.ts"
@@ -69,30 +71,18 @@ function InlineDiff({ before, after }: { before: string; after: string }) {
   </div>
 }
 
-function Suggestion({ r, desk, suggestionFeedback }: {
-  r: Review
+function SuggestionFeedback({ suggestionId, desk, suggestionFeedback, hidden }: {
+  suggestionId: string
   desk: Desk
-  suggestionFeedback?: PluginSuggestionFeedbackConfig
+  suggestionFeedback: PluginSuggestionFeedbackConfig
+  hidden: boolean
 }) {
-  const [expanded, setExpanded] = useState(false)
   const [fbOpen, setFbOpen] = useState(false)
   const [fbTags, setFbTags] = useState<string[]>([])
   const [fbNote, setFbNote] = useState("")
   const [fbSaving, setFbSaving] = useState(false)
   const [fbSaved, setFbSaved] = useState(false)
   const [fbError, setFbError] = useState("")
-  const editable = r.state === "pending"
-  const conflict = r.state === "conflict"
-  const invalid = r.state === "invalid"
-  const finished = !editable && !conflict && !invalid
-  const current = desk.file.text.slice(r.paragraphFrom, r.paragraphTo)
-  const label = { pending: "修改建议", conflict: "同段冲突", invalid: "未能定位", accepted: "已采纳", rejected: "已拒绝", undone: "已撤销" }[r.state]
-  const line = desk.view.state.doc.lineAt(Math.min(r.from, desk.view.state.doc.length)).number
-  const icon = r.state === "accepted" ? <Check />
-    : r.state === "rejected" ? <X />
-    : r.state === "undone" ? <RotateCcw />
-    : (invalid || conflict) ? <AlertTriangle />
-    : <PencilLine />
   async function saveSuggestionFeedback() {
     if (!suggestionFeedback?.enabled || fbSaving) return
     setFbSaving(true)
@@ -103,7 +93,7 @@ function Suggestion({ r, desk, suggestionFeedback }: {
         at: Date.now(),
         projectId: desk.book.id,
         path: desk.path,
-        suggestionId: r.id,
+        suggestionId,
         tags: fbTags,
         note: fbNote.trim()
       })
@@ -118,16 +108,81 @@ function Suggestion({ r, desk, suggestionFeedback }: {
       setFbSaving(false)
     }
   }
+  return <div className="review-feedback-wrap" hidden={hidden}>
+    <button
+      type="button"
+      className={"review-feedback-toggle" + (fbSaved ? " has-feedback" : "")}
+      aria-expanded={fbOpen}
+      onClick={() => { setFbError(""); setFbOpen(open => !open) }}
+    >
+      <MessageSquarePlus />{suggestionFeedback.buttonLabel || "建议反馈"}{fbSaved ? " · 已记" : ""}
+    </button>
+    {fbOpen && <div className="review-feedback-popover" role="region" aria-label={suggestionFeedback.buttonLabel || "建议反馈"}>
+      {!!suggestionFeedback.tags?.length && <div className="review-feedback-tags">
+        {suggestionFeedback.tags.map(tag => <button
+          key={tag}
+          type="button"
+          className={fbTags.includes(tag) ? "selected" : ""}
+          aria-pressed={fbTags.includes(tag)}
+          onClick={() => {
+            setFbError("")
+            setFbTags(prev => prev.includes(tag) ? prev.filter(item => item !== tag) : [...prev, tag])
+          }}
+        >{tag}</button>)}
+      </div>}
+      {suggestionFeedback.allowNote !== false && <textarea
+        className="review-feedback-note"
+        value={fbNote}
+        maxLength={400}
+        rows={2}
+        placeholder="可选简短说明…"
+        onChange={e => { setFbError(""); setFbNote(e.target.value) }}
+      />}
+      {fbError && <p className="plugin-error-note" role="alert">{fbError}</p>}
+      <div className="review-feedback-actions">
+        {fbSaved && <span className="review-feedback-saved">已记录</span>}
+        <button type="button" className="quiet" onClick={() => setFbOpen(false)}>收起</button>
+        <button
+          type="button"
+          className="primary"
+          disabled={fbSaving || (!fbTags.length && !fbNote.trim())}
+          onClick={() => void saveSuggestionFeedback()}
+        >{fbSaving ? "保存中…" : "保存"}</button>
+      </div>
+    </div>}
+  </div>
+}
+
+function Suggestion({ r, desk, suggestionFeedback }: {
+  r: Review
+  desk: Desk
+  suggestionFeedback?: PluginSuggestionFeedbackConfig
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const editable = r.state === "pending"
+  const conflict = r.state === "conflict"
+  const invalid = r.state === "invalid"
+  const finished = !editable && !conflict && !invalid
+  const current = desk.file.text.slice(r.paragraphFrom, r.paragraphTo)
+  const label = { pending: "修改建议", conflict: "同段冲突", invalid: "未能定位", accepted: "已采纳", rejected: "已拒绝", undone: "已撤销", dismissed: "已收起" }[r.state]
+  const line = desk.view.state.doc.lineAt(Math.min(r.from, desk.view.state.doc.length)).number
+  const icon = r.state === "accepted" ? <Check />
+    : r.state === "rejected" || r.state === "dismissed" ? <X />
+    : r.state === "undone" ? <RotateCcw />
+    : (invalid || conflict) ? <AlertTriangle />
+    : <PencilLine />
   return <section className={"review " + r.state} data-review={r.state}>
     <div className="row">
       <button className="review-title" onClick={() => finished ? setExpanded(!expanded) : desk.reveal(r.id)}>
-        {icon}{label}
+        {icon}{label}{finished && r.variants?.length ? " · " + r.variants.length + " 版" : ""}
         {!invalid && <small>第 {line} 行</small>}
       </button>
       <Icon label="复制建议稿" onClick={() => navigator.clipboard.writeText(r.replacement).then(() => desk.alert("建议已复制。")).catch(e => desk.alert(errorText(e)))}><Copy /></Icon>
     </div>
     {(!finished || expanded) && <>
       {r.note && <p className="hint">{r.note}</p>}
+      {finished && (r.title || r.reason) && <p className="variant-reason">{[r.title, r.reason].filter(Boolean).join(" · ")}</p>}
+      {!finished && <VariantPicker desk={desk} review={r} />}
       {conflict ? <>
         <p className="hint">你也修改了这一段。正文保留你的版本，下方展示三方差异，建议可复制后手动合并。</p>
         <small>我的版本（相对请求时原文）</small>
@@ -140,56 +195,18 @@ function Suggestion({ r, desk, suggestionFeedback }: {
         <small>AI 建议</small>
         <div className="plus excerpt">{r.replacement || "（删除这段文字）"}</div>
       </> : <InlineDiff before={r.original} after={r.replacement} />}
+      {finished && <OtherVersions review={r} />}
       {!finished && <div className="review-actions">
-        {editable && <button className="primary" disabled={desk.applying || desk.file.conflict || desk.readOnly} onClick={() => void desk.accept(r.id)}><Check />接受</button>}
-        <button className="quiet" onClick={() => editable ? desk.reject(r.id) : desk.dismiss(r.id)}>
+        {editable && <button className="primary" title="只采用当前选中的写法" disabled={desk.applying || desk.file.conflict || desk.readOnly} onClick={() => void desk.accept(r.id)}><Check />接受</button>}
+        <button className="quiet" title="保留原文，收起这一处的所有写法" disabled={desk.applying}
+          onClick={() => editable ? desk.reject(r.id) : desk.dismiss(r.id)}>
           <X />{conflict ? "保留我的版本" : invalid ? "收起" : "拒绝"}
         </button>
       </div>}
     </>}
-    {suggestionFeedback?.enabled && <div className="review-feedback-wrap">
-      <button
-        type="button"
-        className={"review-feedback-toggle" + (fbSaved ? " has-feedback" : "")}
-        aria-expanded={fbOpen}
-        onClick={() => { setFbError(""); setFbOpen(open => !open) }}
-      >
-        <MessageSquarePlus />{suggestionFeedback.buttonLabel || "建议反馈"}{fbSaved ? " · 已记" : ""}
-      </button>
-      {fbOpen && <div className="review-feedback-popover" role="region" aria-label={suggestionFeedback.buttonLabel || "建议反馈"}>
-        {!!suggestionFeedback.tags?.length && <div className="review-feedback-tags">
-          {suggestionFeedback.tags.map(tag => <button
-            key={tag}
-            type="button"
-            className={fbTags.includes(tag) ? "selected" : ""}
-            aria-pressed={fbTags.includes(tag)}
-            onClick={() => {
-              setFbError("")
-              setFbTags(prev => prev.includes(tag) ? prev.filter(item => item !== tag) : [...prev, tag])
-            }}
-          >{tag}</button>)}
-        </div>}
-        {suggestionFeedback.allowNote !== false && <textarea
-          className="review-feedback-note"
-          value={fbNote}
-          maxLength={400}
-          rows={2}
-          placeholder="可选简短说明…"
-          onChange={e => { setFbError(""); setFbNote(e.target.value) }}
-        />}
-        {fbError && <p className="plugin-error-note" role="alert">{fbError}</p>}
-        <div className="review-feedback-actions">
-          {fbSaved && <span className="review-feedback-saved">已记录</span>}
-          <button type="button" className="quiet" onClick={() => setFbOpen(false)}>收起</button>
-          <button
-            type="button"
-            className="primary"
-            disabled={fbSaving || (!fbTags.length && !fbNote.trim())}
-            onClick={() => void saveSuggestionFeedback()}
-          >{fbSaving ? "保存中…" : "保存"}</button>
-        </div>
-      </div>}
-    </div>}
+    {suggestionFeedback?.enabled && (r.variants ?? [r]).map((_, index) =>
+      <SuggestionFeedback key={index} hidden={index !== variantIndex(r)}
+        suggestionId={variantId(r, index)} desk={desk} suggestionFeedback={suggestionFeedback} />)}
   </section>
 }
 
@@ -357,6 +374,11 @@ export function Chat({ desk, config, connected, connect, reading, jump, backgrou
       setSendHint(disabledReason || "当前暂不可发送。")
       return
     }
+    if (desk.previewStale) {
+      setSummaryEntry(undefined)
+      setPopup("context")
+      return
+    }
     setSendHint("")
     follow.current = true
     void desk.submit(draft.trim())
@@ -370,6 +392,16 @@ export function Chat({ desk, config, connected, connect, reading, jump, backgrou
     desk.refresh()
     close()
     input.current?.focus()
+  }
+  function addToDraft(text: string) {
+    const next = draft ? draft + "\n" + text : text
+    if (next.length > 8000) {
+      desk.alert("加入后会超过输入框的 8000 字符限制。已保留原草稿。")
+      return false
+    }
+    setDraft(next)
+    input.current?.focus()
+    return true
   }
   const quick = <div className="tool-list">
     {tools.map(t => <button key={t.name} onClick={() => choose(t)} title={t.prompt}>
@@ -421,7 +453,10 @@ export function Chat({ desk, config, connected, connect, reading, jump, backgrou
           const previous = index > 0 ? desk.log[index - 1] : undefined
           const roleChanged = !!previous && (previous.role || "") !== (entry.role || "")
           const pendingReviews = entry.reviews.filter(r => r.state === "pending")
-          const hasStaleReviews = !working && entry.reviews.some(r => r.state === "invalid" || r.state === "conflict")
+          const requested = entry.choiceCount ?? 1
+          const fewOptions = pendingReviews.some(r => (r.variants?.length ?? 1) < requested) ||
+            (!!entry.ideas?.length && entry.ideas.length < requested)
+          const hasStaleReviews = !working && (entry.stale || entry.reviews.some(r => r.state === "invalid" || r.state === "conflict"))
           const entryAuthor = entry.model || entry.provider || provider
           return <div key={entry.id}>
             {roleChanged && <div className="role-divider" role="separator"><span>分工已切换：{entry.role ? entry.role.slice(0, 40) : "默认"}</span></div>}
@@ -431,6 +466,14 @@ export function Chat({ desk, config, connected, connect, reading, jump, backgrou
               {entry.contextWarnings?.map(note=><p className="memory-warn" key={note}>{note}</p>)}
               <div className="author"><AssistantMark />{entryAuthor}{entry.stage && <small>{entry.stage}</small>}{entry.stopped && <small>已停止</small>}</div>
               {entry.reply && <div className={"reply" + (entry.error ? " error" : "")}>{entry.reply}</div>}
+              {entry.stale && <p className="memory-warn">回复与当前版本或参考资料不符，仅供对照。请用最新正文重试。</p>}
+              {!working && !entry.error && !entry.stopped && !!entry.ideas?.length &&
+                <IdeaList ideas={entry.ideas} stale={entry.stale}
+                  choose={idea => addToDraft("请沿「" + idea.title + "」这个方向继续展开。\n" + idea.detail)}
+                  remember={idea => setDecision({
+                    ...newMemory(idea.detail, "作者决定", idea.title.slice(0, 48)),
+                    reason: "对话「" + desk.session.name + "」 · " + entryAuthor
+                  })} />}
               {!working && entry.reply && !entry.error && !entry.stopped && <div className="feedback-actions" aria-label="回复反馈">
                 <span>这条回复有帮助吗？</span>
                 <button aria-label="有帮助" className={entry.feedback?.rating === "up" ? "selected" : ""}
@@ -449,6 +492,17 @@ export function Chat({ desk, config, connected, connect, reading, jump, backgrou
                 <button className="quiet" onClick={() => desk.rejectAll(entry.id)}><X />全部拒绝</button>
               </div>}
               {entry.reviews.map(r => <Suggestion key={r.id} r={r} desk={desk} suggestionFeedback={suggestionFeedback} />)}
+              {!working && !entry.stale && !entry.error && !entry.stopped && fewOptions &&
+                <div className="more-choices">
+                  <span>本次方案少于 {requested} 个</span>
+                  <button type="button" className="text-btn" disabled={changing || !desk.ready}
+                    title="将追问放入输入框，不会自动发送" onClick={() => {
+                      if (addToDraft("原来的要求是「" + entry.prompt + "」。请换几个不同角度，给我 " + requested + " 种具体方案，只讨论，不改正文。")) {
+                        desk.policy = "advice"
+                        desk.refresh()
+                      }
+                    }}>补充思路</button>
+                </div>}
               {hasStaleReviews && <button type="button" className="text-btn" disabled={!enabled} onClick={() => {
                 follow.current = true
                 void desk.submit(entry.prompt, entry.policy)
@@ -457,7 +511,7 @@ export function Chat({ desk, config, connected, connect, reading, jump, backgrou
                 follow.current = true
                 void desk.refreshAndResend(entry)
               }}><RefreshCw />刷新上下文并重发</button>}
-              {!working&&!entry.stopped&&!entry.error&&entry.reply&&<button className="decision-link" onClick={()=>{
+              {!working&&!entry.stopped&&!entry.error&&!entry.stale&&entry.reply&&!entry.ideas?.length&&<button className="decision-link" onClick={()=>{
                 const text=entry.reply.length<=6000?entry.reply:""
                 setDecision({...newMemory(text,"作者决定",entry.prompt.slice(0,48)),reason:"对话「"+desk.session.name+"」 · "+entryAuthor})
               }}><BookOpen/>存为作者决定</button>}
@@ -479,7 +533,7 @@ export function Chat({ desk, config, connected, connect, reading, jump, backgrou
       {popup === "tools" && <div className="floating-tools">{quick}<button className="quiet" onClick={close}>收起快捷操作</button></div>}
       {desk.custom && "route" in desk.custom && <div className="custom-warning">{desk.handoff ? "只生成独立交接包 · 手动交给桌面应用" : "发送至 Google · " + desk.custom.model}</div>}
       {desk.custom && "base" in desk.custom && <div className="custom-warning" title={desk.custom.base}>发送至 {new URL(desk.custom.base).host} · 可能单独计费</div>}
-      {desk.policy === "direct" && <div className="custom-warning">无冲突的建议将直接写入，可撤销。</div>}
+      {desk.policy === "direct" && <div className="custom-warning">每处只自动写入第 1 版，可撤销。想先挑选请用建议模式。</div>}
       {showSelectionPopover && <div className="selection-popover" role="dialog" aria-label="选择选区发送方式">
         <div><strong>已选中 {hanCount(selected) || selected.length} 字</strong><small>选区默认只留在编辑器</small></div>
         <button className="primary" onClick={() => desk.shareSelection(true)}>附带给 {provider}</button>
@@ -522,6 +576,7 @@ export function Chat({ desk, config, connected, connect, reading, jump, backgrou
               {Object.entries(modes).filter(([id]) => id !== "direct" || !desk.handoff).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
             </select>
           </label>
+          <ChoiceCountMenu desk={desk} />
           {job ? <Icon label="停止生成" className="send running" onClick={() => desk.stop()}><Square fill="currentColor" /></Icon> :
             <Icon label="发送" className="send" onClick={send} disabled={!enabled || !draft.trim()}><ArrowUp /></Icon>}
         </div>

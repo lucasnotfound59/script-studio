@@ -1,14 +1,38 @@
 import type { ChangeDesc } from "@codemirror/state"
 import type { Answer, Frame, RawEdit, Review } from "./types.ts"
 
+// Keep a single anchor and a stable review id for CodeMirror. Only the displayed
+// proposal changes. A candidate never supplies coordinates or an independent quote.
+export function withVariant(review: Review, index: number): Review {
+  const variant = review.variants?.[index]
+  if (!variant || variant.text === review.replacement) return review
+  return { ...review, title: variant.title, reason: variant.reason, replacement: variant.text }
+}
+
+export function variantIndex(review: Review) {
+  return Math.max(0, review.variants?.findIndex(v => v.text === review.replacement) ?? 0)
+}
+
+// The audit trail and feedback plugins must identify the actual prose chosen.
+export function variantId(review: Review, index = variantIndex(review)) {
+  return index ? review.id + "-" + index : review.id
+}
+
 // Coordinates always use UTF-16 like CodeMirror. Model line numbers are one-based.
 // A non-unique quote is never resolved using the cursor's *current* position.
 function locate(frame: Frame, edit: RawEdit): Review {
   const { text, selection, version } = frame
-  const { original, line } = edit
+  const { alternatives, ...primary } = edit
+  const { original, line } = primary
   const review: Review = {
-    ...edit, id: crypto.randomUUID(), version, from: 0, to: 0,
+    ...primary, id: crypto.randomUUID(), version, from: 0, to: 0,
     paragraphFrom: 0, paragraphTo: 0, state: "pending"
+  }
+  if (alternatives?.length) {
+    review.variants = [
+      { title: edit.title || "写法 1", reason: edit.reason || "", text: edit.replacement },
+      ...alternatives
+    ]
   }
   function invalid(note: string): Review { return { ...review, state: "invalid", note } }
   if (edit.replacement === original) return invalid("这条建议没有改动。")

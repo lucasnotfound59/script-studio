@@ -1,6 +1,7 @@
 import { useRef, useState } from "react"
 import { Download, LoaderCircle, Upload } from "lucide-react"
 import { importSessions, chatDirectory } from "./storage.ts"
+import { transcript } from "../shared/choices.ts"
 import { type Destination, type Project, type Mode } from "../shared/types.ts"
 import type { Desk } from "./desk.ts"
 import { Modal } from "./ui.tsx"
@@ -53,8 +54,7 @@ export function TransferDialog({ book, desk, close, busy, appCustom, openConfig 
         if (!(thread.log.length || thread.draft)) continue
         pages.push({
           name: thread.name, draft: thread.draft, path, mode,
-          messages: thread.log.map(m => ({ prompt: m.prompt, reply: [m.reply,
-            ...m.reviews.map(r => "原文\n" + r.original + "\n建议\n" + r.replacement)].join("\n\n") }))
+          messages: thread.log.map(m => ({ prompt: m.prompt, reply: transcript(m) }))
         })
       }
     }

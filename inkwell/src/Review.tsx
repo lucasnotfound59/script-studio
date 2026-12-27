@@ -6,6 +6,7 @@ import { title } from "../shared/types.ts"
 import type { Desk } from "./desk.ts"
 import { api, errorText } from "./api.ts"
 import { Modal } from "./ui.tsx"
+import { VariantPicker } from "./WritingChoices.tsx"
 
 interface Row {
   left?: number
@@ -188,10 +189,14 @@ export function ReviewDialog({ desk, close }: { desk: Desk; close: () => void })
               }}><Check />接受</button>}
             <button type="button" className="quiet" disabled={conflict} onClick={() => {
               setNotice("")
-              try { desk.reject(r.id) } catch (e) { setNotice(errorText(e)) }
-            }}><X />拒绝</button>
+              try {
+                if (r.state === "conflict") desk.dismiss(r.id)
+                else desk.reject(r.id)
+              } catch (e) { setNotice(errorText(e)) }
+            }}><X />{r.state === "conflict" ? "保留我的版本" : "拒绝"}</button>
           </div>
           {r.state === "conflict" && <div className="excerpt">当前稿　{desk.file.text.slice(r.paragraphFrom, r.paragraphTo)}</div>}
+          <VariantPicker desk={desk} review={r} />
           <Diff before={r.original} after={r.replacement} />
         </section>
       })}

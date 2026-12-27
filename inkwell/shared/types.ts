@@ -1,5 +1,10 @@
 export type Mode = "novel" | "script"
 export type Policy = "suggest" | "direct" | "advice"
+export const choiceCounts = [1, 3, 5] as const
+export type ChoiceCount = typeof choiceCounts[number]
+export const defaultChoiceCount: ChoiceCount = 3
+export interface Idea { title: string; detail: string }
+export interface Alternative { title: string; reason: string; text: string }
 export type GoogleRoute = "antigravity" | "gemini-app" | "antigravity-app"
 export type Provider = "codex" | "custom" | GoogleRoute
 export type Destination = CustomConfig | { route: GoogleRoute; model: string }
@@ -47,11 +52,15 @@ export interface RawEdit {
   line: number
   original: string
   replacement: string
+  title?: string
+  reason?: string
+  alternatives?: Alternative[]
 }
 export interface Answer {
   version: string
   reply: string
   edits: RawEdit[]
+  ideas?: Idea[]
 }
 export interface RequestBody extends Frame {
   context?: import("./memory.ts").ContextChoice
@@ -59,6 +68,7 @@ export interface RequestBody extends Frame {
   path: string
   mode: Mode
   policy: Policy
+  choiceCount?: ChoiceCount
   prompt: string
   refs: string[]
   provider: Provider
@@ -76,9 +86,10 @@ export type StreamEvent = Transfer
   | { type: "preview"; reply: string; replacement: string }
   | { type: "result"; answer: Answer; deltas: number; model: string }
   | { type: "error"; message: string }
-export type ReviewState = "pending" | "accepted" | "rejected" | "conflict" | "invalid" | "undone"
-export interface Review extends RawEdit, Selection {
+export type ReviewState = "pending" | "accepted" | "rejected" | "conflict" | "invalid" | "undone" | "dismissed"
+export interface Review extends Omit<RawEdit, "alternatives">, Selection {
   id: string
+  variants?: Alternative[]
   version: string
   state: ReviewState
   paragraphFrom: number
@@ -113,6 +124,8 @@ export interface ContextSummary {
   savedAt: number
 }
 export interface ChatEntry {
+  ideas?: Idea[]
+  choiceCount?: number
   feedback?: { rating: "up" | "down"; tags: string[]; note: string; savedAt: number }
   sources?: {path:string;hash:string}[]
   contextWarnings?:string[]

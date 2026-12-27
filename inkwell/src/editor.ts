@@ -13,7 +13,7 @@ const accessExtensions = (locked: boolean) => [EditorState.readOnly.of(locked), 
 export function setLocked(view: EditorView, locked: boolean) {
   if (view.state.readOnly !== locked) view.dispatch({ effects: access.reconfigure(accessExtensions(locked)) })
 }
-export const aiAction = StateEffect.define<{ id: string; accepted: boolean }>()
+export const aiAction = StateEffect.define<{ id: string; proposal: string; accepted: boolean }>()
 const paint = StateEffect.define<DecorationSet>()
 const reviewField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
@@ -124,7 +124,7 @@ export function makeEditor(file: DocumentData, mode: Mode, edit: (tr: Transactio
           ...historyKeymap, ...searchKeymap, ...defaultKeymap
         ]), history(), localized, search({ top: true }), markdown({ addKeymap: false }),
         invertedEffects.of(tr => tr.effects.filter(e => e.is(aiAction)).map(e =>
-          aiAction.of({ id: e.value.id, accepted: !e.value.accepted }))),
+          aiAction.of({ ...e.value, accepted: !e.value.accepted }))),
         formatting, reviewField, EditorView.lineWrapping, highlightActiveLine(),
         placeholder(mode === "novel" ? "写下这一章的第一句…" : "从场景头开始…"),
         EditorView.updateListener.of(update => {

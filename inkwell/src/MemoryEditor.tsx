@@ -26,7 +26,8 @@ export function MemoryEditor({ project, item, characters = [], close, done }: {
 
   const update = (patch: Partial<MemoryItem>) => setValue({ ...value, ...patch })
   const isStyleOrDecision = styleKinds.has(value.kind)
-  const canConfirm = Boolean(value.text.trim()) && value.kind !== "待核对"
+  const tooLong = value.text.length > 6000
+  const canConfirm = !tooLong && Boolean(value.text.trim()) && value.kind !== "待核对"
   const characterListId = "inkwell-memory-characters"
 
   const save = async (status: string) => {
@@ -69,6 +70,7 @@ export function MemoryEditor({ project, item, characters = [], close, done }: {
   return <Modal title={value.id ? "编辑记忆" : "新建记忆"} close={close} wide>
     <form onSubmit={e => {
       e.preventDefault()
+      if (tooLong) return
       if (!canConfirm) {
         setWarning(value.kind === "待核对" ? "请先将类别改为具体设定类型，再确认入库。" : "请填写记忆内容。")
         return
@@ -86,6 +88,7 @@ export function MemoryEditor({ project, item, characters = [], close, done }: {
         <label className="field memory-long">标题<input value={value.title} maxLength={160} placeholder="可选，留空将自动截取正文前 24 字" onChange={e => update({ title: e.target.value })} /></label>
       </div>
       <label className="field">记忆内容<textarea required className="memory-input" value={value.text} maxLength={6000} rows={5} autoFocus onChange={e => update({ text: e.target.value })} /></label>
+      {tooLong && <p role="alert" className="memory-warn">请将内容精简至 6000 字符以内，当前有 {value.text.length} 个字符。这里的编辑只影响这条记忆。</p>}
       <div className="memory-fields">
         <label className="field">关联人物
           <input list={characters.length ? characterListId : undefined} maxLength={120} value={value.character} placeholder="可选"
@@ -112,7 +115,7 @@ export function MemoryEditor({ project, item, characters = [], close, done }: {
       ))}
       {warning && <p role="alert" className="error">{warning}</p>}
       <Buttons close={close}>
-        <button type="button" className="quiet" disabled={busy || !value.text.trim()} onClick={() => void save("候选")}>留待核对</button>
+        <button type="button" className="quiet" disabled={busy || tooLong || !value.text.trim()} onClick={() => void save("候选")}>留待核对</button>
         <button className="primary" disabled={busy || !canConfirm}>确认记忆</button>
       </Buttons>
     </form>

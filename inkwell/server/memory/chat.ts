@@ -5,6 +5,7 @@ import { askGoogle } from "../google.ts"
 import { askDesktop } from "../handoff.ts"
 import { type Emit, parseAnswer } from "../protocol.ts"
 import { writingGate } from "../rules.ts"
+import { discussionText } from "../../shared/choices.ts"
 import type { Answer, RequestBody } from "../../shared/types.ts"
 import type { Gate } from "../../shared/workbench.ts"
 import type { HistoryTurn } from "../../shared/memory.ts"
@@ -31,7 +32,7 @@ export async function respond(hub:MemoryHub,book:Book,ask:RequestBody,gate:Gate,
     if(i && !await valid())throw new Problem("资料已改变，已停止后续分段检查。请刷新后重新检查全文。")
     const multipart=packets.length>1
     const prefix=multipart?answer.reply+(i?"\n\n":"")+"第 "+(i+1)+" / "+packets.length+" 段\n":""
-    const relay:Emit=e=>emit(e.type==="preview"&&multipart?{...e,reply:prefix+e.reply,replacement:""}:e)
+    const relay:Emit=e=>emit(e.type==="preview"&&packet.ask.policy==="advice"?{...e,reply:prefix+e.reply,replacement:""}:e)
     if(multipart)emit({type:"status",message:"正在检查全文 "+(i+1)+" / "+packets.length})
     const {input}=packet
     const result=ask.provider==="codex"
@@ -45,15 +46,20 @@ export async function respond(hub:MemoryHub,book:Book,ask:RequestBody,gate:Gate,
     model=result.model
     deltas+=result.deltas
     if(parsed.version!==ask.version)answer.version="stale-"+ask.version
-    answer.reply=prefix+parsed.reply
-    if(!multipart)answer.edits=parsed.edits.map(e=>({...e,line:e.line+packet.lineOffset}))
+    if(multipart)answer.reply=prefix+discussionText(parsed)
+    else {
+      answer.reply=parsed.reply
+      if(parsed.ideas)answer.ideas=parsed.ideas
+      answer.edits=parsed.edits.map(e=>({...e,line:e.line+packet.lineOffset}))
+    }
   }
   if(!await valid()){
     answer.reply+="\n\n引用、作者决定或工作步骤在生成期间发生变化。以下内容仅供参考，请重新核对后生成。"
     answer.version="stale-"+ask.version
   }
-  if(answer.version===ask.version && !answer.edits.length && packets.length===1 && answer.reply.length<=8000){
-    const turns:HistoryTurn[]=[...history.slice(-10),{role:"user",content:ask.prompt},{role:"assistant",content:answer.reply}]
+  const discussion=discussionText(answer)
+  if(answer.version===ask.version && !answer.edits.length && packets.length===1 && discussion.length<=8000){
+    const turns:HistoryTurn[]=[...history.slice(-10),{role:"user",content:ask.prompt},{role:"assistant",content:discussion}]
     hub.notify(book,"recentTurns",{scope:bundle.scope,turns,thread:ask.provider==="codex"?bundle.thread:undefined,profile:bundle.profile,currentHash:bundle.currentHash})
   }
   emit({type:"result",answer,model,deltas})

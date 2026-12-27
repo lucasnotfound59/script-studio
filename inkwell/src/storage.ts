@@ -1,6 +1,6 @@
 import { api, ApiError, errorText } from "./api.ts"
 import { memoryDefaults } from "../shared/memory.ts"
-import type { ChatEntry, DocumentData, Mode, Policy } from "../shared/types.ts"
+import type { ChatEntry, ChoiceCount, DocumentData, Mode, Policy } from "../shared/types.ts"
 
 import { authorEdit, type ChangeGroup, type Attribution, type Patch } from "../shared/workbench.ts"
 export interface Conversation {
@@ -11,6 +11,7 @@ export interface Conversation {
   refs: string[]
   excerpts?: Record<string, import("../shared/workbench.ts").Snippet>
   policy: Policy
+  choiceCount?: ChoiceCount
   log: ChatEntry[]
   unread?: boolean
   updated: number
@@ -52,6 +53,9 @@ export async function channelStore(key: string, save?: Channel) {
     const req = save ? obj.put(save, key) : obj.get(key)
     store.oncomplete = () => resolve(save ? undefined : req.result as Channel | undefined)
     store.onabort = () => reject(store.error)
+    // This transaction has exactly one write. Start committing it now so a
+    // reload just after picking a variant cannot cancel an idle transaction.
+    if (save) store.commit?.()
   })
 }
 
