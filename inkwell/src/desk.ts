@@ -10,6 +10,7 @@ import { AutoSave, channelStore, type Conversation } from "./storage.ts"
 import { applicable, move, reconcile, variantId, withVariant } from "../shared/edits.ts"
 import { discussionText, optionCount } from "../shared/choices.ts"
 import { Cowrite } from "./cowrite.ts"
+import { WritingPosition } from "./writingPlace.ts"
 import type { Scene } from "../shared/scene.ts"
 import {
   defaultChoiceCount, hanCount, maxChars, maxContext, type AuditableContextPart, type ChatEntry, type ChoiceCount, type ContextSummary,
@@ -21,6 +22,7 @@ type Job = { frame: Frame; changes: ChangeDesc[]; controller: AbortController; s
 const openDesks=new Set<Desk>()
 export class Desk {
   readonly cowrite = new Cowrite(this)
+  readonly position: WritingPosition
   book: Project
   mode: Mode
   file: AutoSave
@@ -90,6 +92,7 @@ export class Desk {
   private painting = false
   private persistError = false
   private restoreAction = ""
+  private replacing = false
   private checkTimer: number
   private checking = false
   private queue: Promise<void> = Promise.resolve()
@@ -104,11 +107,13 @@ export class Desk {
     this.custom = custom
     this.gate = gate
     this.file = new AutoSave(book.id, data, mode, () => {
+      this.position?.flush()
       this.refresh()
       if (this.file?.gateStale && !this.checking) void this.checkGate()
     })
     this.count = hanCount(data.text)
     this.view = makeEditor({ ...data, readOnly: this.readOnly }, mode, tr => this.change(tr), () => void this.file.flush())
+    this.position = new WritingPosition(this)
     openDesks.add(this)
     this.resetSessions()
     void this.loadChat()
@@ -136,6 +141,7 @@ export class Desk {
     return this.view.state.sliceDoc(from, to)
   }
   selectionShared = false
+  quietSelection = false
   shareSelection(shared = true) {
     this.selectionShared = shared && this.selected.length > 0
     this.refresh()
@@ -241,6 +247,7 @@ export class Desk {
     if (this.closed) return true
     if (this.applying || this.view.compositionStarted || !await this.file.flush()) return false
     if (!this.ready || this.file.dirty || this.file.saving) return false
+    this.position.flush()
     clearTimeout(this.persistTimer)
     await channelStore(this.key, {
       conversation: this.conversation, sessions: this.sessions, hash: this.file.disk.hash
@@ -323,6 +330,7 @@ export class Desk {
   }
   close() {
     this.closed = true
+    this.position.close()
     this.cowrite.close()
     openDesks.delete(this)
     clearInterval(this.checkTimer)
@@ -379,6 +387,7 @@ export class Desk {
       const next = tr.newSelection.main
       if (next.empty || prev.from !== next.from || prev.to !== next.to) {
         this.selectionShared = false
+        this.quietSelection = false
       }
     } else if (tr.docChanged && tr.newSelection.main.empty) {
       this.selectionShared = false
@@ -390,6 +399,7 @@ export class Desk {
       const owner = target && this.owner(target.id)
       const request = owner?.log.find(m => m.reviews.includes(target!))
       const historical = tr.isUserEvent("undo") || tr.isUserEvent("redo")
+      if (historical && !tr.newSelection.main.empty) this.quietSelection = true
       const undoLabel = tr.isUserEvent("undo") ? "撤销" : "重做"
       let by: Attribution = authorEdit
       if (action && target && owner && !historical) by = {
@@ -406,6 +416,7 @@ export class Desk {
       })
       const newDocText = tr.newDoc.toString()
       this.file.change(newDocText, by, patches)
+      this.position.track(tr, !action && !historical && this.view.dom.isConnected, this.replacing)
       for (const job of this.jobs.values()) job.changes.push(tr.changes.desc)
       this.cowrite.change(tr.changes.desc)
       const shouldEmit = hasSubscribedPlugin(this.book.id, "suggestion")
@@ -483,6 +494,7 @@ export class Desk {
         this.scheduleParagraphCheckpoint(leftParagraph.from, leftParagraph.to)
       }
     }
+    if (!tr.docChanged && tr.selection) this.position.track(tr, false)
     this.refresh()
   }
 
@@ -687,10 +699,13 @@ export class Desk {
 
   replace(text: string) {
     // A protected file may also need to refresh from disk after an external edit.
-    this.view.dispatch({
-      changes: { from: 0, to: this.view.state.doc.length, insert: text },
-      annotations: isolateHistory.of("full"), selection: { anchor: 0 }, scrollIntoView: true
-    })
+    this.replacing = true
+    try {
+      this.view.dispatch({
+        changes: { from: 0, to: this.view.state.doc.length, insert: text },
+        annotations: isolateHistory.of("full"), selection: { anchor: 0 }, scrollIntoView: true
+      })
+    } finally { this.replacing = false }
   }
   async restore(text: string, source?: { sourceType: "revision" | "snapshot" | "draft"; sourceId?: string }) {
     if (this.readOnly || this.applying || this.running) throw new Error("请在请求结束后恢复可编辑的文稿。")

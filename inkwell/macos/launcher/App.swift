@@ -140,6 +140,14 @@ final class InkwellApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
                   completionHandler: @escaping (URL?) -> Void) {
+        #if INKWELL_QA
+        let environment = ProcessInfo.processInfo.environment
+        if environment["INKWELL_QA_OFFLINE"] == "1", let root = environment["INKWELL_QA_HOME"] {
+            guard suggestedFilename.hasSuffix("-合稿.docx") else { completionHandler(nil); return }
+            completionHandler(URL(fileURLWithPath: root).appendingPathComponent("qa-export.docx"))
+            return
+        }
+        #endif
         let save = NSSavePanel()
         save.nameFieldStringValue = (suggestedFilename as NSString).lastPathComponent
         save.canCreateDirectories = true
@@ -407,6 +415,7 @@ final class InkwellApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         item(file, "导入 DOCX…", "docx")
         item(file, "参考资料库…", "library")
         item(file, "导出当前文稿…", "export", "e", [.command, .shift])
+        item(file, "合稿导出…", "exportBook")
         item(file, "迁移项目对话…", "transfer")
         file.addItem(.separator())
         file.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
@@ -419,6 +428,9 @@ final class InkwellApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         }
         edit.addItem(.separator())
         item(edit, "查找和替换", "find", "f")
+        item(edit, "全书查找…", "searchBook", "f", [.command, .option])
+        item(edit, "添加书签或批注…", "addMark", "m", [.command, .shift])
+        item(edit, "书签与批注…", "marks")
         item(edit, "版本历史…", "history")
         item(edit, "审阅修改…", "review")
         let view = menu("显示")

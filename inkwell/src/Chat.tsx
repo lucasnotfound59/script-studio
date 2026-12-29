@@ -278,10 +278,11 @@ function References({ desk, close }: { desk: Desk; close: () => void }) {
   </Modal>
 }
 
-export function Chat({ desk, config, connected, connect, reading, jump, background, changing, settings, rules, onCreativity, suggestionFeedback }: {
+export function Chat({ desk, config, connected, connect, reading, jump, background, changing, settings, rules, mark, active, onCreativity, suggestionFeedback }: {
+  active: boolean
   changing: boolean; settings:()=>void; rules:()=>void; onCreativity?: (value: Creativity) => Promise<void>
   reading: () => void; jump: (path: string, id: string) => void; background: Desk[]
-  desk: Desk; config: () => void; connected: boolean; connect: () => void
+  desk: Desk; config: () => void; connected: boolean; connect: () => void; mark: () => void
   suggestionFeedback?: PluginSuggestionFeedbackConfig
 }) {
   const draft = desk.session.draft
@@ -310,7 +311,7 @@ export function Chat({ desk, config, connected, connect, reading, jump, backgrou
   const provider = desk.route === "antigravity" ? geminiModel : desk.custom ? desk.custom.model : "Codex"
   const enabled = !changing && !job && !desk.applying && desk.ready && desk.gate.open && (!!desk.custom || connected)
     && desk.cowrite.job?.session !== desk.conversation
-  const showSelectionPopover = !!selected && !desk.selectionShared && selectionDismissed !== selectionKey
+  const showSelectionPopover = active && !popup && !!selected && !desk.selectionShared && !desk.quietSelection && selectionDismissed !== selectionKey
   const disabledReason = changing ? "正在切换文件，请稍候。"
     : !desk.ready ? "正在读取对话记录，请稍候。"
     : job ? "正在生成回复，请等待完成或先停止。"
@@ -330,7 +331,7 @@ export function Chat({ desk, config, connected, connect, reading, jump, backgrou
     }
   }, [draft])
   useEffect(() => {
-    if (!showSelectionPopover && popup !== "tools") return
+    if (!active || (!showSelectionPopover && popup !== "tools")) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return
       if (popup === "tools") { e.preventDefault(); setPopup(null) }
@@ -338,7 +339,7 @@ export function Chat({ desk, config, connected, connect, reading, jump, backgrou
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [showSelectionPopover, popup, selectionKey])
+  }, [active, showSelectionPopover, popup, selectionKey])
   useEffect(() => {
     if (sendHint && (!disabledReason || !draft.trim())) setSendHint("")
   }, [disabledReason, draft, sendHint])
@@ -387,7 +388,7 @@ export function Chat({ desk, config, connected, connect, reading, jump, backgrou
     setDraft("")
   }
   function choose(tool: typeof novelTools[number]) {
-    if (desk.selected) desk.shareSelection(true)
+    if (desk.selected && !desk.quietSelection) desk.shareSelection(true)
     setDraft(tool.prompt)
     if (tool.advice || desk.readOnly) desk.policy = "advice"
     else if (desk.policy === "advice") desk.policy = "suggest"
@@ -558,6 +559,7 @@ export function Chat({ desk, config, connected, connect, reading, jump, backgrou
         <div><strong>已选中 {hanCount(selected) || selected.length} 字</strong><small>选区默认只留在编辑器</small></div>
         <button className="primary" onClick={() => desk.shareSelection(true)}>附带给 {provider}</button>
         <button className="quiet" onClick={() => { close(); config() }}>更换 AI 服务</button>
+        <button className="quiet" onClick={() => { setSelectionDismissed(selectionKey); mark() }}>添加批注</button>
         <button className="text-btn" onClick={() => setSelectionDismissed(selectionKey)}>仅保留本地选中</button>
       </div>}
       <div className="composer">

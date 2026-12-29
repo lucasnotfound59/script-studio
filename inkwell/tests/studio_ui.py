@@ -8,8 +8,7 @@ from browser_support import button, RESULTS
 
 storage = Path(mkdtemp(prefix="inkwell-studio-"))
 book = storage / "分集测试"
-port = "4322"
-env = dict(os.environ, INKWELL_PORT=port, INKWELL_HOME=str(storage), INKWELL_NO_OPEN="1", INKWELL_PROJECT=str(book))
+env = dict(os.environ, INKWELL_PORT="0", INKWELL_HOME=str(storage), INKWELL_NO_OPEN="1", INKWELL_PROJECT=str(book))
 subprocess.run(["node", "--input-type=module", "-e", """
 import {newStudio} from "./server/files.ts"
 import {planEpisodes} from "./server/studio.ts"
@@ -18,13 +17,16 @@ const project = newStudio(process.env.INKWELL_HOME, name, {name,episodes:1,minut
 await planEpisodes(project)
 """], env=env, check=True)
 progress = (book / "进度.md").read_bytes()
-subprocess.run(["node", "scripts/launch.mjs"], env=env, check=True)
+server = subprocess.Popen(["node", "server/main.ts"], stdout=subprocess.PIPE, text=True, env=env)
 try:
+    url = server.stdout.readline().strip().split()[-1]
+    assert url.startswith("http://127.0.0.1:")
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True, channel="chrome")
         try:
             page = browser.new_page(viewport={"width": 1410, "height": 900})
-            page.goto("http://127.0.0.1:" + port + "/")
+            page.route(url + "api/account", lambda route: route.fulfill(json={}))
+            page.goto(url)
             page.wait_for_load_state("networkidle")
             expect(page.locator(".book")).to_contain_text("分集测试")
             page.set_default_timeout(10000)
@@ -118,6 +120,28 @@ try:
             expect(page.locator(".cm-content")).not_to_contain_text("【本集读取回执】")
             replace("1-1 夜 外 长堤\n人物：甲\n△起雾。\n甲：灯塔亮了一整夜，说好要来的人，怎么偏偏又没来呢？\n")
             assert text_file.read_text().startswith("【校验:TXT001-r2】\n【本集读取回执】")
+            before_export = text_file.read_bytes(), (book / "进度.md").read_bytes()
+            press("全书查找")
+            query = dialog.get_by_label("查找内容")
+            query.fill("灯塔亮了一整夜")
+            query.press("Enter")
+            expect(dialog.locator(".book-search-hit")).to_have_count(1)
+            dialog.locator(".book-search-compare").click()
+            expect(page.locator(".reader-text mark")).to_have_text("灯塔亮了一整夜")
+            expect(page.locator(".reader-text")).not_to_contain_text("读取回执")
+            press("返回对话")
+            press("合稿导出")
+            expect(dialog.get_by_role("checkbox")).to_have_count(1)
+            expect(dialog.get_by_role("checkbox", name="正文/第001集.md")).to_be_checked()
+            dialog.get_by_label("导出格式").select_option("txt")
+            with page.expect_download() as saving:
+                press("导出纯文本")
+            output = storage / "交稿.txt"
+            saving.value.save_as(output)
+            exported = output.read_text(encoding="utf-8-sig")
+            assert "灯塔亮了一整夜" in exported and "读取回执" not in exported and "校验:" not in exported
+            assert (text_file.read_bytes(), (book / "进度.md").read_bytes()) == before_export
+            dismiss()
             press("检查文风")
             expect(page.locator(".reading")).to_contain_text("对白占比")
             expect(page.locator(".reading")).not_to_contain_text("违规")
@@ -158,11 +182,12 @@ try:
             workbench()
             expect(dialog).to_contain_text("下一步　主线检查")
             assert not errors, errors
-            print("PASS full browser pipeline from initial setup to approved recap with strict-mode handoff and progress reload")
+            print("PASS script setup to approved recap, lookup, comparison, receipt-free export and progress reload")
         except Exception:
             page.screenshot(path=RESULTS / "studio-failure.png")
             raise
         finally:
             browser.close()
 finally:
-    subprocess.run(["node", "scripts/stop.mjs"], env=env, check=True)
+    server.terminate()
+    server.wait(timeout=10)

@@ -24,6 +24,9 @@ import { revisions, revision, saveWithTrace, workflowRevision } from "./revision
 import { exportFeedback, saveFeedback } from "./feedback.ts"
 import { PluginHost } from "./plugins/host.ts"
 import { sceneArchive } from "./scene-store.ts"
+import { bookSearch } from "./book-search.ts"
+import { authorMarks } from "./marks.ts"
+import { checkManuscript } from "./manuscript-check.ts"
 import { MAX_PLUGIN_ARCHIVE_BYTES, PLUGIN_API_VERSION, pluginHostEventSchema, type PluginHostEvent } from "../shared/plugins.ts"
 import type { Flow, DocumentChange } from "../shared/workbench.ts"
 import { maxChars } from "../shared/types.ts"
@@ -296,6 +299,9 @@ export function makeServer(storage: string, desktop?: DesktopBridge) {
         return json(res, { ok: true, delivered: plugins.emitHostEvent(target, event) })
       }
       const book = library.get(z.string().parse(data.project))
+      if (route === "/api/book-search") return json(res, await bookSearch(book, data))
+      if (route === "/api/manuscript-check") return json(res, checkManuscript(book, data.files))
+      if (route === "/api/marks") return json(res, await serial(book.info.id, async () => authorMarks(book, data)))
       if (route === "/api/memory") return json(res,await memoryRequest(memory,analysis,book,data))
       const mode = z.enum(["novel", "script"]).parse(data.mode ?? (book.info.studio ? "script" : "novel"))
       if (route === "/api/handoff") {
@@ -340,7 +346,7 @@ export function makeServer(storage: string, desktop?: DesktopBridge) {
       }
       const path = z.string().min(1).parse(data.path)
       switch (route) {
-        case "/api/cowrite": return json(res, await serial(book.info.id, () => sceneArchive(book, path, mode, data)))
+        case "/api/cowrite": return json(res, await serial(book.info.id, () => sceneArchive(book, path, mode, data, memory)))
         case "/api/read": return json(res, book.read(path))
         case "/api/gate": return json(res, await writingGate(book, path, mode, data.withText === true))
         case "/api/ack": {

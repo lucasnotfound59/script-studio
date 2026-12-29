@@ -7,7 +7,7 @@ import { TransferDialog } from "./Transfer.tsx"
 import { openSearchPanel } from "@codemirror/search"
 import { undo, redo } from "@codemirror/commands"
 import { ReferenceLibrary } from "./ReferenceLibrary.tsx"
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react"
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react"
 import { createRoot } from "react-dom/client"
 import { X } from "lucide-react"
 import type { NewFile } from "../server/files.ts"
@@ -15,6 +15,13 @@ import { title, type Mode, type Project, type Destination, type DocumentData, ty
 import { Sidebar, Toolbar, Manuscript, Empty, Grip, shortcut, type Dialog } from "./Workspace.tsx"
 import { CompareDialog, CreateDialog, HistoryDialog, NewStudio, ProjectMenu, ProviderDialog, download } from "./Dialogs.tsx"
 import { Chat } from "./Chat.tsx"
+import { EditorView } from "@codemirror/view"
+import { BookSearch } from "./BookSearch.tsx"
+import { MarksPanel } from "./MarksPanel.tsx"
+import { SideReader } from "./SideReader.tsx"
+import { lastWriting } from "./writingPlace.ts"
+import { atAnchor, findMark } from "../shared/marks.ts"
+import type { BookSearchHit } from "../shared/book-search.ts"
 import { StudioDialog } from "./StudioDialog.tsx"
 import { WritingRules, ReadingDesk } from "./WritingRules.tsx"
 import { initialType, fonts, Typography } from "./Typography.tsx"
@@ -38,9 +45,11 @@ import { PluginManager } from "./PluginManager.tsx"
 import { PluginPanel } from "./PluginPanel.tsx"
 import { emitPluginEvent, getSuggestionFeedbackConfig, hasSubscribedPlugin, isSha256Hex, listPlugins, sha256Hex, syncPluginSubscriptions } from "./plugins.ts"
 import "./memory.css"
+import "./writing-tools.css"
 
 const blankSubscribe = () => () => {}
 const zero = () => 0
+const BookExport = lazy(async () => ({ default: (await import("./BookExport.tsx")).BookExport }))
 
 function ToastStack({ notice, deskNotice, onClearNotice, onClearDeskNotice, dialogKey, release }: {
   notice: string; deskNotice: string; onClearNotice: () => void; onClearDeskNotice: () => void; dialogKey?: string
@@ -121,6 +130,7 @@ function App() {
   const [, updateBackground] = useState(0)
   const working = Array.from(background.current.values()).some(d => d.running || d.applying)
   const deskRef = useRef<Desk | undefined>(undefined)
+  const revealFocus = useRef<Desk | undefined>(undefined)
   useSyncExternalStore(desk?.subscribe ?? blankSubscribe, desk?.version ?? zero)
   const [mode, setMode] = useState<Mode>("novel")
   const [custom, setCustom] = useState<Destination>()
@@ -143,6 +153,14 @@ function App() {
   const input = useRef<HTMLInputElement>(null)
   const [focus, setFocus] = useState(false)
   const [panes, setPanes] = useState({ left: true, right: true })
+  const [reader, setReader] = useState<{project: string; path: string; hit?: BookSearchHit; serial: number}>()
+  const comparePath = reader && reader.project === book?.id ? reader.path : undefined
+  const pickReader = (path: string, hit?: BookSearchHit) => {
+    if (!book) return
+    setReader(previous => ({ project: book.id, path, hit, serial: (previous?.serial ?? 0) + 1 }))
+    setFocus(false)
+    setPanes(p => ({ ...p, right: true }))
+  }
   const [report, setReport] = useState("")
   const [style, setStyle] = useState(() => ({ ...initialType, ...readPref("type", initialType) }))
   const [sizes, setSizes] = useState(() => readPref("sizes", { left: 0, right: 0 }))
@@ -235,6 +253,7 @@ function App() {
       throw new Error("当前文稿刚发生变化，请在保存后切换。")
     }
     const sameProject = project.id === book?.id
+    if (!sameProject) setReader(undefined)
     if (sameProject && previous && target && previous.path !== target && hasSubscribedPlugin(project.id)) {
       const prevPath = previous.path
       const prevText = previous.file.text
@@ -325,6 +344,7 @@ function App() {
   }
   const jump = (path: string, id?: string, prompt?: string) => {
     close()
+    if (id || prompt) setReader(undefined)
     if (!book) return
     if (desk?.path === path) {
       if (id) desk.switchChat(id)
@@ -471,27 +491,30 @@ function App() {
   }, [])
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
-      if (e.isComposing || dialog) return
+      if (e.isComposing || dialog || document.querySelector("dialog[open]")) return
       if (e.key === "Escape" && focus) {
         if (e.defaultPrevented || (e.target instanceof Element && e.target.closest(".cm-panel"))) return
         e.preventDefault()
         setFocus(false)
       }
       if (e.metaKey || e.ctrlKey) {
+        if (e.altKey && !e.shiftKey && e.code === "KeyF" && book) { e.preventDefault(); setDialog("searchBook") }
+        if (e.shiftKey && !e.altKey && e.code === "KeyM" && desk) { e.preventDefault(); setDialog("addMark") }
         if (!e.altKey && e.shiftKey && e.key.toLowerCase() === "f") { e.preventDefault(); toggleFocus() }
         if (!e.shiftKey && !e.altKey && e.key.toLowerCase() === "s") { e.preventDefault(); saveDesk() }
       }
     }
     window.addEventListener("keydown", keys)
     return () => window.removeEventListener("keydown", keys)
-  }, [dialog, focus, toggleFocus, saveDesk])
+  }, [book, desk, dialog, focus, toggleFocus, saveDesk])
 
   useEffect(() => {
     if (!desktop) return
     window.inkwellWindow = {
       updateNotice: setAvailableVersion,
       async prepareClose() {
-        if (switching.current || document.querySelector("dialog[open] [role=status]")) return "working"
+        if (switching.current || document.querySelector("dialog[open] [role=status], .marks-panel[aria-busy=true]")) return "working"
+        if (document.querySelector(".marks-panel[data-unsaved=true]")) return "unsaved"
         const all = [deskRef.current, ...background.current.values()].filter((d): d is Desk => !!d)
         if (all.some(d => d.view.compositionStarted)) return "composition"
         if (all.some(d => d.applying)) return "working"
@@ -510,7 +533,8 @@ function App() {
         }
         if (name === "undo" || name === "redo") {
           if (document.activeElement?.matches("input,textarea")) document.execCommand(name)
-          else if (current && !current.readOnly && !dialog) {
+          else if (current && !current.readOnly && !dialog && !document.activeElement?.closest(".side-reader") &&
+            !document.querySelector("dialog[open]")) {
             if (name === "undo") undo(current.view)
             else redo(current.view)
             current.view.focus()
@@ -526,13 +550,22 @@ function App() {
         if (name === "theme") { setDark(d => !d); return }
         if (name === "welcome" || name === "guide" || name === "novel" || name === "studio" || name === "bring") { show(name); return }
         if (!book) { show("welcome"); return }
+        if (["searchBook", "exportBook", "marks", "addMark"].includes(name)) {
+          if ((!current && name === "addMark") || document.querySelector("dialog[open]")) return
+          show(name as Dialog)
+          return
+        }
         if (name === "rules" || name === "transfer" || name === "create" || name === "library") { show(name); return }
         if (name === "docx") { show("import"); return }
         if (!current || dialog) return
         if (name === "save") saveDesk()
         if (name === "export") download(current)
         if (name === "focus") toggleFocus()
-        if (name === "find") openSearchPanel(current.view)
+        if (name === "find") {
+          const reader = document.activeElement?.closest(".side-reader")
+          if (reader) reader.querySelector<HTMLInputElement>("input[type=search]")?.select()
+          else openSearchPanel(current.view)
+        }
         if (name === "type" || name === "history" || name === "review") show(name)
       }
     }
@@ -552,6 +585,70 @@ function App() {
     return ()=>{alive=false;window.clearTimeout(timer)}
   },[desk])
 
+  useEffect(() => {
+    if (dialog || !desk || revealFocus.current !== desk) return
+    // React may commit a chapter switch after the next animation frame.
+    // Wait for Manuscript to mount and the preceding modal to restore focus.
+    revealFocus.current = undefined
+    if (!document.querySelector("dialog[open]")) desk.view.focus()
+  }, [dialog, desk])
+
+  async function revealPassage(hit: BookSearchHit, target: "bookmark" | "search" | "side") {
+    if (!book || !book.files.includes(hit.path)) throw new Error("找不到原文件，请先刷新目录。")
+    if (target === "side") {
+      pickReader(hit.path, hit)
+      revealFocus.current = deskRef.current
+      close()
+      return
+    }
+    const bookmark = target === "bookmark"
+    const locate = (text: string) => bookmark ? findMark(text, hit) :
+      atAnchor(text, hit) ? { from: hit.from, to: hit.to } : undefined
+    const moved = bookmark ? "原句已修改或无法唯一定位。请选中正确的文字，再编辑书签重新关联。" : "原文位置已变化，请重新查找。"
+    if (hit.hash) {
+      const disk = await api<DocumentData>("read", { project: book.id, path: hit.path, mode })
+      if (disk.hash !== hit.hash) throw new Error(moved)
+    }
+    if (deskRef.current?.path !== hit.path) {
+      await switchingTask(async () => {
+        const cached = background.current.get([book.id, mode, hit.path].join("\u0000"))
+        const text = cached?.file.text ?? (await api<DocumentData>("read", { project: book.id, path: hit.path, mode })).text
+        if (!locate(text)) throw new Error(moved)
+        await load(book, hit.path, mode)
+      }, true)
+    }
+    const d = deskRef.current
+    if (!d || d.book.id !== book.id || d.path !== hit.path) throw new Error("文稿已切换。")
+    const range = locate(d.file.text)
+    if (hit.hash && d.file.disk.hash !== hit.hash) throw new Error(moved)
+    if (!range || d.file.conflict) throw new Error(d.file.conflict ? "请先处理磁盘冲突。" : moved)
+    revealFocus.current = d
+    d.shareSelection(false)
+    d.view.dispatch({ selection: { anchor: range.from, head: range.to },
+      effects: EditorView.scrollIntoView(range.from, { y: "center" }) })
+    d.quietSelection = true
+    d.cowrite.useSelection = false
+    close()
+  }
+  async function returnToWriting() {
+    if (!book) return
+    await switchingTask(async () => {
+      const d = deskRef.current
+      d?.position.flush()
+      const pos = lastWriting(book.id)
+      if (!pos) throw new Error("写下第一段后，就能从这里回到最近动笔的位置。")
+      if (!book.files.includes(pos.path)) throw new Error("最近写作的文稿已移动，请先刷新目录。")
+      if (d?.path !== pos.path) await load(book, pos.path, mode)
+      const active = deskRef.current
+      if (!active || active.path !== pos.path || active.file.dirty || active.file.conflict ||
+          active.file.disk.hash !== pos.hash || pos.head > active.view.state.doc.length) {
+        throw new Error("文稿已变化，已打开文件，请核对上次写作的位置。")
+      }
+      active.view.dispatch({ selection: { anchor: pos.head }, effects: EditorView.scrollIntoView(pos.head, { y: "center" }) })
+      if (active.view.dom.isConnected) active.view.focus()
+      else revealFocus.current = active
+    }, true)
+  }
   async function revealSource(item:MemoryItem){
     if(!book||!item.path)return
     close()
@@ -568,7 +665,7 @@ function App() {
     current.view.focus()
   }
   const showLeft = !focus && panes.left && !!book
-  const showRight = !focus && panes.right && !!desk
+  const showRight = !focus && panes.right && !!(desk || comparePath)
   const effectiveWidth = Math.max(850, width)
   const leftMax = Math.min(365, effectiveWidth * .29)
   const leftSize = showLeft ? Math.round(Math.min(Math.max(192, sizes.left || effectiveWidth * .19), leftMax)) : 0
@@ -590,6 +687,8 @@ function App() {
   return <div className={"workbench" + (focus ? " focused" : "")} style={css}>
     {book && <div className="left-pane" hidden={!showLeft}>
       <Sidebar key={book.id} book={book} mode={mode} desk={desk} background={parkedDesks} availableVersion={availableVersion} select={path => jump(path)} changeMode={changeMode} show={show} dark={dark} toggleTheme={() => setDark(!dark)}
+        comparePath={comparePath} onCompare={path => comparePath === path && showRight ? setReader(undefined) : pickReader(path)}
+        returnToWriting={() => void returnToWriting().catch(warn)}
         folder={() => void open().catch(warn)} refresh={() => void refresh().catch(warn)}
         pluginLinks={pluginLinks} openPlugin={openPluginPanel} />
     </div>}
@@ -603,12 +702,16 @@ function App() {
           <div className="empty"><h2>Inkwell</h2><button type="button" className="primary" onClick={() => void open().catch(warn)}>打开项目文件夹</button></div>}
     </main>
     {showRight && <Grip side="right" value={rightSize} min={rightMin} max={rightMax} resize={right => setSizes({ ...sizes, right })} />}
-    {desk && <div className="right-pane" hidden={!showRight}>
+    {book && <div className="right-pane" hidden={!showRight}>
+      {comparePath && reader && <SideReader book={book} desk={desk} background={parkedDesks} path={comparePath} hit={reader.hit} serial={reader.serial}
+        onPick={pickReader} close={() => setReader(undefined)} />}
+      {desk && <div className="chat-slot" hidden={!!comparePath} style={{height: "100%"}}>
       <Chat key={desk.key} desk={desk} settings={()=>show("knowledge")} changing={changing} reading={() => show(desk.book.studio && !desk.gate.open ? "queue" : "read")}
-        jump={jump} background={parkedDesks}
-        config={() => show("config")} rules={() => show("rules")}
+        jump={jump} background={parkedDesks} active={showRight && !comparePath && !dialog}
+        config={() => show("config")} rules={() => show("rules")} mark={() => show("addMark")}
         connected={connected} connect={() => void connect().catch(warn)}
         suggestionFeedback={suggestionFeedback} />
+      </div>}
     </div>}
     <input hidden ref={input} type="file" accept=".docx" onChange={e => {
       const file = e.target.files?.[0]
@@ -638,6 +741,13 @@ function App() {
     }} />}
     {dialog === "novel" && <NewNovel create={(name, idea) => createBook("new-novel", { name, idea })} close={close} />}
     {dialog === "transfer" && book && <TransferDialog book={book} desk={desk} busy={working || !!desk?.running || !!desk?.applying} appCustom={custom} openConfig={() => setDialog("config")} close={close} />}
+    {dialog === "searchBook" && book && <BookSearch book={book} desk={desk} background={parkedDesks} close={close}
+      go={(hit, compare) => revealPassage(hit, compare ? "side" : "search")} />}
+    {book && <MarksPanel key={book.id} book={book} desk={desk} close={close} go={hit => revealPassage(hit, "bookmark")}
+      surface={dialog === "marks" || dialog === "addMark" ? dialog : undefined} />}
+    {dialog === "exportBook" && book && <Suspense fallback={<Modal title="合稿导出" close={close}><p role="status">正在准备导出…</p></Modal>}>
+      <BookExport book={book} desk={desk} background={parkedDesks} close={close} />
+    </Suspense>}
     {dialog==="memory"&&book&&<MemoryPanel book={book} desk={desk} connected={connected} close={close} settings={()=>show("knowledge")} open={m=>void revealSource(m).catch(warn)}/>}
     {dialog==="knowledge"&&book&&<KnowledgeSettings book={book} desk={desk} connected={connected} initialTab={knowledgeTab} currentPath={desk?.path} close={()=>{setKnowledgeTab(undefined);close()}} memory={()=>show("memory")} openMode={()=>show("memoryMode")}/>}
     {dialog==="memoryMode"&&book&&<MemoryModeDialog book={book} desk={desk} bookId={book.id} onOpenModels={()=>openKnowledge("本地模型")} close={close}/>}

@@ -7,6 +7,7 @@ import { defaultKeymap, historyKeymap, history, invertedEffects, isolateHistory 
 import { search, searchKeymap } from "@codemirror/search"
 import { markdown } from "@codemirror/lang-markdown"
 import type { Review, Mode, DocumentData } from "../shared/types.ts"
+import { markLayer } from "./markLayer.ts"
 
 const access = new Compartment()
 const accessExtensions = (locked: boolean) => [EditorState.readOnly.of(locked), EditorView.editable.of(!locked)]
@@ -125,7 +126,7 @@ export function makeEditor(file: DocumentData, mode: Mode, edit: (tr: Transactio
         ]), history(), localized, search({ top: true }), markdown({ addKeymap: false }),
         invertedEffects.of(tr => tr.effects.filter(e => e.is(aiAction)).map(e =>
           aiAction.of({ ...e.value, accepted: !e.value.accepted }))),
-        formatting, reviewField, EditorView.lineWrapping, highlightActiveLine(),
+        formatting, reviewField, markLayer, EditorView.lineWrapping, highlightActiveLine(),
         placeholder(mode === "novel" ? "写下这一章的第一句…" : "从场景头开始…"),
         EditorView.updateListener.of(update => {
           for (const tr of update.transactions) if (tr.docChanged || tr.selection) edit(tr)

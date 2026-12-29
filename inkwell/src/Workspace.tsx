@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as Pointer, type ReactNode } from "react"
 import {
   NotebookText, Bold, FileDiff, Italic, Ellipsis, BookOpen, BookText, Check, ChevronDown, ChevronRight, ChevronsUpDown, CircleAlert, Clapperboard, Clock3,
-  Download, FileText, FileInput, FolderOpen, Focus, History, List, LoaderCircle, Lock, Maximize2, Minimize2, Moon,
+  Bookmark, BookMarked, Columns2, Download, FileText, FileInput, FolderOpen, Focus, History, List, LoaderCircle, Lock, Maximize2, Minimize2, Moon,
   PanelLeft, PanelRight, Plus, Puzzle, Redo2, RefreshCw, Search, Settings2, Sun, Undo2, Users, X
 } from "lucide-react"
 import { undo, redo, undoDepth, redoDepth } from "@codemirror/commands"
@@ -16,11 +16,11 @@ import { errorText } from "./api.ts"
 import { notifyWindow } from "./native.ts"
 import type { Desk } from "./desk.ts"
 
-export type Dialog = "memory" | "knowledge" | "memoryMode" | "config" | "project" | "create" | "history" | "compare" | "draft" | "import" | "studio" | "report" | "type" | "queue" | "rules" | "read" | "review" | "character" | "tools" | "library" | "welcome" | "guide" | "novel" | "transfer" | "tutorial" | "bring" | "plugins" | "pluginPanel"
+export type Dialog = "searchBook" | "exportBook" | "marks" | "addMark" | "memory" | "knowledge" | "memoryMode" | "config" | "project" | "create" | "history" | "compare" | "draft" | "import" | "studio" | "report" | "type" | "queue" | "rules" | "read" | "review" | "character" | "tools" | "library" | "welcome" | "guide" | "novel" | "transfer" | "tutorial" | "bring" | "plugins" | "pluginPanel"
 type Show = (name: Dialog) => void
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
-export const shortcut = (keys: string) => isMac ? keys : keys.replace(/⇧/g, "Shift+").replace(/⌘/g, "Ctrl+")
+export const shortcut = (keys: string) => isMac ? keys : keys.replace(/⌥/g, "Alt+").replace(/⇧/g, "Shift+").replace(/⌘/g, "Ctrl+")
 
 function Group({ name, children, count, action, forceOpen = false }: { name: string; children: ReactNode; count: number; action?: ReactNode; forceOpen?: boolean }) {
   const [expanded, setExpanded] = useState(true)
@@ -35,8 +35,11 @@ function Group({ name, children, count, action, forceOpen = false }: { name: str
   </section>
 }
 
-export function Sidebar({ book, mode, desk, background, availableVersion, select, changeMode, show, dark, toggleTheme, refresh, folder, pluginLinks, openPlugin }: {
+export function Sidebar({ book, mode, desk, background, availableVersion, comparePath, onCompare, returnToWriting, select, changeMode, show, dark, toggleTheme, refresh, folder, pluginLinks, openPlugin }: {
   availableVersion: string
+  comparePath?: string
+  onCompare: (path: string) => void
+  returnToWriting: () => void
   book: Project; mode: Mode; desk?: Desk; background?: Desk[]; select: (path: string) => void; show: Show
   changeMode: (mode: Mode) => void; dark: boolean; toggleTheme: () => void; refresh: () => void; folder: () => void
   pluginLinks?: Array<{ id: string; label: string }>
@@ -61,12 +64,18 @@ export function Sidebar({ book, mode, desk, background, availableVersion, select
     const parked = !active ? background?.find(d => d.book.id === book.id && d.path === path) : undefined
     const isDirty = active ? !!desk?.file.dirty : !!parked?.file.dirty
     const isRunning = active ? !!desk?.running : !!parked?.running
-    return <button type="button" className={"file-row" + (active ? " selected" : "")} key={path} onClick={() => select(path)} title={path}
+    return <div className={"file-entry" + (comparePath === path ? " comparing" : "")} key={path}>
+      <button type="button" className={"file-row" + (active ? " selected" : "")} onClick={() => select(path)} title={path}
       aria-current={active ? "page" : undefined}>
       {main ? <FileText /> : summarize(path)}<span>{label}</span>
       {isRunning ? <><LoaderCircle className="spin status-icon" aria-hidden /><span className="sr-only">协作中</span></> :
         isDirty ? <><i className="dot" aria-hidden /><span className="sr-only">有未保存改动</span></> : null}
-    </button>
+      </button>
+      <Icon label={"对照阅读 " + path} title={comparePath === path ? "关闭右侧对照" : "在右侧对照阅读"}
+        aria-pressed={comparePath === path} className="file-compare" onClick={() => onCompare(path)}>
+        <Columns2 />
+      </Icon>
+    </div>
   })
   return <aside className="library" aria-label="作品目录">
     <div className="brand bar"><button type="button" className="home-button" aria-label="作品首页" title="作品首页与新建作品" onClick={() => show("welcome")}><img src="/inkwell.svg" width="29" height="29" alt="" /><span>Inkwell</span></button>
@@ -88,8 +97,13 @@ export function Sidebar({ book, mode, desk, background, availableVersion, select
         onKeyDown={e => { if (e.key === "Escape" && query) { e.preventDefault(); setQuery("") } }}
         placeholder="查找文件" />
       {query && <Icon label="清除查找" onClick={() => setQuery("")}><X /></Icon>}
+      <button type="button" className="find-book" aria-label="全书查找" title={"全书查找 " + shortcut("⌥⌘F")}
+        onClick={() => show("searchBook")}>搜正文</button>
     </div>
-    <button type="button" className="studio-link memory-link" onClick={()=>show("memory")}><NotebookText/>作品记忆<ChevronRight className="push"/></button>
+    <div className="library-tools">
+      <button type="button" className="memory-link" onClick={() => show("memory")}><NotebookText/>作品记忆</button>
+      <button type="button" onClick={() => show("marks")} aria-label="书签与批注" title="管理书签、待改和伏笔"><Bookmark/>书签批注</button>
+    </div>
     {script && !book.studio && <button type="button" className="studio-link" onClick={() => show("studio")}><Clapperboard />新建剧本项目<ChevronRight className="push" /></button>}
     {book.studio && <button type="button" className="studio-link" aria-label="工作台进度" onClick={() => show("queue")}>
       <Clock3 />工作台进度{desk?.gate.task && <small>{desk.gate.stage}</small>}<ChevronRight className="push" />
@@ -99,7 +113,10 @@ export function Sidebar({ book, mode, desk, background, availableVersion, select
     </button>)}
     <nav>
       {(!searching || chapters.length > 0) && <Group name={script ? "分集正文" : "章节目录"} count={chapters.length} forceOpen={searching}
-        action={<Icon label={script ? "新建分集" : "新建章节"} onClick={() => show(book.studio ? "queue" : "create")}><Plus /></Icon>}>
+        action={<div className="row">
+          <Icon label="回到上次写作" title="回到最近动笔的地方" onClick={returnToWriting}><BookMarked /></Icon>
+          <Icon label={script ? "新建分集" : "新建章节"} onClick={() => show(book.studio ? "queue" : "create")}><Plus /></Icon>
+        </div>}>
         {list(chapters, true)}
         {!chapters.length && !searching && <button type="button" className="add-first" onClick={() => show(book.studio ? "queue" : "create")}><Plus />{book.studio ? "从工作台开始" : script ? "新建第一集" : "新建第一章"}</button>}
       </Group>}
@@ -116,7 +133,10 @@ export function Sidebar({ book, mode, desk, background, availableVersion, select
     <div className="library-bottom">
       <button type="button" onClick={() => show("bring")}><FileInput />智能导入</button>
       <button type="button" onClick={() => show("create")}><Plus />{script ? "新建剧本文件" : book.studio ? "新建资料" : "新建章节"}</button>
-      <button type="button" onClick={() => show("import")}><FileInput />导入 DOCX</button>
+      <div className="library-exchange">
+        <button type="button" onClick={() => show("import")}><FileInput />导入 DOCX</button>
+        <button type="button" onClick={() => show("exportBook")}><Download />合稿导出</button>
+      </div>
       <button type="button" onClick={() => show("library")}><BookOpen />参考资料库</button>
       <button type="button" onClick={() => show("rules")}><BookText />写作设置</button>
       <div className="bottom-row">
@@ -170,6 +190,7 @@ export function Manuscript({ desk, show, styleCheck }: { desk: Desk; show: Show;
   useLayoutEffect(() => {
     const node = mount.current!
     node.appendChild(desk.view.dom)
+    desk.position.attach()
     desk.view.requestMeasure()
     return () => desk.view.dom.remove()
   }, [desk])
@@ -207,6 +228,8 @@ export function Manuscript({ desk, show, styleCheck }: { desk: Desk; show: Show;
       {desk.selected && <span>选中 {hanCount(desk.selected)} 字</span>}
       {file.disk.revision && <small>{file.disk.revision}</small>}
       {desk.pending.length > 0 && <button type="button" className="pending" onClick={() => show("review")}>{desk.pending.length} 条待审阅</button>}
+      <Icon className="mark-here" label="添加书签或批注" title={"添加书签或批注 " + shortcut("⇧⌘M")}
+        onClick={() => show("addMark")}><Bookmark /></Icon>
       <span className="spacer" />
       <button type="button" className="kb-state" onClick={()=>show("knowledge")} title={desk.memoryIssue||desk.stats?.lastError||"作品记忆设置"}>
         {desk.memoryIssue?"知识库暂不可用":desk.deferred?"启用作品记忆":file.dirty?"草稿优先":memoryLabel(desk.stats)}
