@@ -249,6 +249,7 @@ function App() {
     const params = { project: project.id, path: target, mode: nextMode }
     const [file, gate] = target ? await Promise.all([api<DocumentData>("read", params), api<Gate>("gate", params)]) : []
     const previous = deskRef.current
+    if (previous?.cowrite.unfiled) throw new Error("共写中有未存文字。请先回到共写，保存、复制或放弃后再切换文稿。")
     if (previous?.file.dirty || previous?.file.conflict || previous?.applying) {
       throw new Error("当前文稿刚发生变化，请在保存后切换。")
     }
@@ -301,11 +302,11 @@ function App() {
         if (!previous.running && !previous.applying) {
           off()
           void previous.file.flush().then(ok => {
-            if (ok && background.current.get(key) === previous) {
+            if (ok && !previous.cowrite.unfiled && !previous.cowrite.audit && !previous.cowrite.question && background.current.get(key) === previous) {
               previous.close()
               background.current.delete(key)
             }
-            setNotice(title(previous.path) + (ok ? " 的协作回复已就绪。" : " 有未保存的改动，请打开检查。"))
+            setNotice(title(previous.path) + (ok && !previous.cowrite.unfiled ? " 的协作回复已就绪。" : " 有未保存的改动，请打开检查。"))
             updateBackground(n => n + 1)
           })
         }
@@ -337,6 +338,7 @@ function App() {
     setChanging(true)
     try {
       const current = deskRef.current
+      if (current?.cowrite.unfiled) throw new Error("共写中有未存文字。请先回到共写，保存、复制或放弃后再切换文稿。")
       if (current?.applying || (!parallel && (current?.running || working))) throw new Error("切换作品或执行工作流前，请等当前协作请求结束。")
       if (current && !await current.file.flush()) throw new Error("请先解决当前文稿的保存问题。")
       await work()
@@ -509,14 +511,26 @@ function App() {
   }, [book, desk, dialog, focus, toggleFocus, saveDesk])
 
   useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if ([deskRef.current, ...background.current.values()].some(d => d?.cowrite.unfiled)) {
+        event.preventDefault()
+        event.returnValue = true
+      }
+    }
+    window.addEventListener("beforeunload", warn)
+    return () => window.removeEventListener("beforeunload", warn)
+  }, [])
+
+  useEffect(() => {
     if (!desktop) return
     window.inkwellWindow = {
       updateNotice: setAvailableVersion,
       async prepareClose() {
         if (switching.current || document.querySelector("dialog[open] [role=status], .marks-panel[aria-busy=true]")) return "working"
-        if (document.querySelector(".marks-panel[data-unsaved=true]")) return "unsaved"
+        if (document.querySelector("dialog[open] [data-unsaved=true]")) return "unsaved"
         const all = [deskRef.current, ...background.current.values()].filter((d): d is Desk => !!d)
         if (all.some(d => d.view.compositionStarted)) return "composition"
+        if (all.some(d => d.cowrite.unfiled)) return "unsaved"
         if (all.some(d => d.applying)) return "working"
         try {
           if ((await Promise.all(all.map(d => d.flushForClose()))).includes(false)) return "unsaved"
@@ -541,7 +555,7 @@ function App() {
           }
           return
         }
-        if (loading || switching.current) return
+        if (loading || switching.current || document.querySelector("dialog[open] [data-unsaved=true]")) return
         if (dialog && dialog !== "welcome") return
         if (name === "tutorial") { tutorial(1); return }
         if (dialog === "welcome" && (name === "novel" || name === "studio" || name === "guide" || name === "bring")) { start(name); return }

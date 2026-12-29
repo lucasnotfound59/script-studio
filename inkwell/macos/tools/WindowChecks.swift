@@ -71,7 +71,13 @@ func runNativeChecks(_ web: WKWebView) {
           await until(() => document.querySelector(".ink-mark")?.title.includes("这个批注不进正文"), "mark restored")
           await until(() => document.querySelector('.composer textarea').value === '窗口草稿测试', 'persisted conversation draft')
           require(document.querySelector('.cm-content').innerText.includes('纸页和潮声。'), 'persisted content')
-          return {...checks, restored: true}
+          await until(() => button("共写一场"), "co-writing after relaunch")
+          button("共写一场").click()
+          await until(() => document.querySelector(".scene-history:not(.round-resume) button"), "archived scene")
+          document.querySelector(".scene-history:not(.round-resume) button").click()
+          await until(() => document.querySelector('[aria-label="场景试读稿"]')?.value === "邮局的挂钟快了两分钟。", "exact restored prose")
+          require(!!button("接着写下一场") && !document.querySelector('.cm-content').innerText.includes("挂钟快了"), "archive separated from body")
+          return {...checks, restored: true, sceneRestored: true}
         }
         if (button("查看必读")) {
           if (!document.querySelector(".reader-layout")) button("查看必读").click()
@@ -186,6 +192,34 @@ func runNativeChecks(_ web: WKWebView) {
         require(caret.isCollapsed && caret.anchorNode?.textContent?.slice(0, caret.anchorOffset).endsWith("纸页和潮声。"),
           "restored the insertion point")
         await until(() => !document.querySelector(".composer textarea")?.disabled, "chat available on return")
+        button("共写一场").click()
+        await until(() => button("自己起笔"), "author scene tools")
+        require(button("逐段盲选").disabled && button("先选构思").disabled, "no accidental model turns offline")
+        const handwrite = async (kind, text) => {
+          await until(() => document.querySelector('[aria-label="自写或拼合内容"]'), "direct prose")
+          if (kind === "构思") button("构思").click()
+          await beat()
+          const box = document.querySelector('[aria-label="自写或拼合内容"]')
+          box.focus()
+          document.execCommand("insertText", false, text)
+          const save = kind === "构思" ? "确认构思" : "确认这一段"
+          await until(() => button(save) && !button(save).disabled, "Chinese input for "+kind)
+          require(await window.inkwellWindow.prepareClose() === "unsaved", "protect unsaved scene input")
+          button(save).click()
+          await until(() => document.querySelector(".round-panel")?.innerText.includes(text), "saved "+kind)
+        }
+        button("自己起笔").click()
+        await handwrite("构思", "推迟相认。")
+        button("自己写一段").click()
+        await handwrite("正文", "邮局的挂钟快了两分钟。")
+        button("拼成试读稿").click()
+        await until(() => document.querySelector('[aria-label="场景试读稿"]')?.value === "邮局的挂钟快了两分钟。", "assemble prose only")
+        button("过，确认整场").click()
+        await until(() => button("接着写下一场"), "confirmed scene")
+        require(!document.querySelector(".cm-content").innerText.includes("挂钟快了"), "approval never applies automatically")
+        button("对话").click()
+        await until(() => document.querySelector(".composer textarea"), "author desk returned")
+        checks.authorScene = true
         const chat = document.querySelector(".composer textarea")
         chat.focus()
         document.execCommand("insertText", false, "窗口草稿测试")

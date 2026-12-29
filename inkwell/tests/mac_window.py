@@ -37,13 +37,14 @@ with tempfile.TemporaryDirectory(prefix="inkwell-ui-") as temp:
             raise AssertionError(stderr[-1200:])
         if stage == "first":
             first = report["origin"]
-            assert report["saved"] and report["memory"] and report["longform"]
+            assert report["saved"] and report["memory"] and report["longform"] and report["authorScene"]
             with ZipFile(directory / "qa-export.docx") as archive:
                 assert archive.testzip() is None
                 text = "".join(ElementTree.fromstring(archive.read("word/document.xml")).itertext())
                 assert "纸页和潮声。" in text and "这个批注不进正文" not in text
             output.rename(directory / "first.json")
         else:
-            assert first == report["origin"] and report["restored"]
+            assert first == report["origin"] and report["restored"] and report["sceneRestored"]
     assert "纸页和潮声。" in (directory / "雾港来信/正文/第一章 退潮以前.md").read_text()
-    print("PASS real WKWebView launch, Chinese input, marks, search, comparison, DOCX, review, quit and relaunch", flush=True)
+    assert "挂钟快了" not in (directory / "雾港来信/正文/第一章 退潮以前.md").read_text()
+    print("PASS WKWebView launch, editing, DOCX, plan, prose, approval and exact restore without manuscript writes", flush=True)
