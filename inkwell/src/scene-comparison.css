@@ -1,0 +1,39 @@
+dialog.wide:has(.scene-comparison) { width: min(1080px, 94vw); }
+/* Hide the open scene and its provenance even outside the dialog. */
+dialog.wide:has(.scene-comparison[data-blind=true])::backdrop { background: var(--aside); }
+.scene-comparison { overflow-wrap: anywhere; }
+.scene-comparison p { font-size: 13px; margin: 0 0 10px; }
+.scene-comparison details { margin-top: 14px; }
+.scene-comparison summary { font-size: 13px; color: var(--accent-ink); cursor: pointer; }
+.scene-comparison details p { margin: 8px 0; white-space: pre-wrap; }
+.scene-comparison .field { min-width: 0; margin: 10px 0; }
+.scene-comparison .field select { min-width: 0; width: 100%; height: 39px; text-overflow: ellipsis; }
+.scene-comparison .field textarea { font: 14px/1.6 var(--ui); }
+.comparison-pick, .comparison-pair { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.comparison-pick { grid-template-columns: minmax(0, 1.75fr) minmax(240px, 1fr); }
+.comparison-caution { color: var(--amber); }
+.comparison-pair { margin-bottom: 10px; }
+.comparison-pair h3 { margin: 0 0 5px; color: var(--accent-ink); font: 600 15px/1.6 var(--ui); }
+.comparison-prose {
+  height: clamp(150px, 32vh, 440px); overflow-y: auto; white-space: pre-wrap; user-select: text;
+  background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 12px 17px;
+  font: 17px/1.95 var(--song); color: var(--body);
+}
+.comparison-prose:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.comparison-id { display: block; margin-top: 5px; user-select: text; }
+.comparison-vote, .comparison-vote > div { display: flex; gap: 4px; align-items: center; }
+.comparison-vote { padding: 5px 0; border-top: 1px solid var(--line); font-size: 13px; justify-content: space-between; flex-wrap: wrap; }
+.comparison-vote > div { flex-wrap: wrap; }
+.comparison-vote button { justify-content: center; font-size: 13px; padding: 5px 11px; min-width: 64px; }
+.comparison-vote button[aria-pressed=true] { color: var(--accent-ink); background: var(--active); font-weight: 600; }
+.comparison-vote strong { color: var(--accent-ink); }
+.scene-comparison .comparison-actions {
+  position: sticky; bottom: -2px; padding: 10px 0 3px; border-top: 1px solid var(--line);
+  margin-top: 13px; background: var(--paper); font-size: 13px;
+}
+.comparison-actions .text-btn, .comparison-actions span { margin-right: auto; }
+.comparison-actions [role=alert] { color: var(--amber); }
+@media (max-width: 680px) {
+  .comparison-pick, .comparison-pair { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .comparison-vote button { min-width: 0; padding-inline: 6px; }
+}
