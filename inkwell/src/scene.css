@@ -16,7 +16,7 @@
 .scene-scroll .quiet, .scene-scroll .primary { padding: 7px 11px; gap: 6px; }
 .scene-panel svg { width: 14px; height: 14px; flex-shrink: 0; }
 .scene-actions { flex-wrap: wrap; margin: 8px 0; }
-.scene-count select { padding: 4px 5px; background: var(--field); color: var(--label); border: 1px solid var(--line); border-radius: 5px; }
+.scene-count select, .scene-versions select { padding: 4px 5px; background: var(--field); color: var(--label); border: 1px solid var(--line); border-radius: 5px; }
 .scene-instruction, .trial-text {
   display: block; border: 1px solid var(--line); border-radius: 8px; width: 100%; padding: 11px;
   resize: vertical; margin: 10px 0; background: var(--field); font: 14px/1.75 var(--ui);
@@ -47,3 +47,10 @@ dialog .trial-text { height: 60vh; max-height: 65vh; padding: 20px 6%; font-size
 .scene-preview details p { max-height: 30vh; overflow: auto; padding-right: 4px; }
 .scene-preview .scene-note .trial-prose { max-height: 19vh; overflow: auto; }
 .scene-preview details details { padding-left: 10px; }
+.scene-heading .text-btn.push { flex: none; padding-inline: 2px; }
+.scene-versions select { width: 100%; margin-top: 10px; font: 13px/1.6 var(--ui); }
+.scene-versions .diff-scroll { max-height: 30vh; margin: 5px 0; }
+.scene-versions .delta { grid-template-columns: 24px 24px 18px minmax(0, 1fr); }
+.scene-versions .trial-prose:not(textarea) { max-height: 18vh; overflow: auto; }
+.scene-position p { margin: 4px 0 10px; }
+.scene-position mark { color: var(--accent-ink); background: var(--active); }

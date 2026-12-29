@@ -32,6 +32,7 @@ export interface Origin extends Selection {
 export interface Scene {
   scene: string
   rev: number
+  forkedFrom?: { scene: string; rev: number }
   brief: string
   origin: Origin
   position?: Selection & { hash: string; conflict: boolean }
@@ -43,7 +44,12 @@ export interface Scene {
   note: string
   phase: "draft" | "confirmed" | "shelved"
 }
-export type SceneInfo = Pick<Scene, "scene" | "rev" | "brief" | "phase"> & { time: number; unavailable?: boolean; blind?: boolean }
+export type SceneInfo = Pick<Scene, "scene" | "rev" | "brief" | "phase"> & { time: number; unavailable?: boolean; blind?: boolean; fromRev?: number }
+export type SceneRevision = { rev: number } & (
+  | { unavailable: true }
+  | { unavailable?: false; time: number; phase: Scene["phase"]; blind: boolean; stamp: string }
+)
+export type SceneTarget = Selection & { kind: "saved" | "selection" | "end" }
 export const sceneLimit = 16000
 
 const ordinal = (digit: string) => {
@@ -102,6 +108,16 @@ export function chapterAnchor(frame: Frame, origin: Origin): Review {
 
 export function scenePrefix(text: string) {
   return !text || text.endsWith("\n\n") ? "" : text.endsWith("\n") ? "\n" : "\n\n"
+}
+
+// An unchanged chapter can reuse the exact archived range. After a change the
+// author must select the original verbatim, or explicitly choose the new end.
+export function savedSceneTarget(sheet: Scene, text: string, hash: string): SceneTarget | undefined {
+  const position = sheet.position ?? sheet.origin
+  const { from, to } = position
+  if (sheet.position?.conflict || position.hash !== hash || to > text.length ||
+      text.slice(from, to) !== sheet.origin.original || (from === to && to !== text.length)) return
+  return { from, to, kind: "saved" }
 }
 
 export function confirmsScene(text: string) {

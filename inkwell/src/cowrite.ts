@@ -1,8 +1,8 @@
 import type { ChangeDesc } from "@codemirror/state"
 import type { ContextBundle } from "../shared/memory.ts"
 import type { RequestBody, Review, Selection, Transfer } from "../shared/types.ts"
-import { chapterAnchor, passageAt, replacePassage, sceneInstruction, sceneLimit, scenePrefix,
-  type Origin, type Passage, type Scene, type SceneAction, type SceneInfo, type SceneTask } from "../shared/scene.ts"
+import { chapterAnchor, passageAt, replacePassage, savedSceneTarget, sceneInstruction, sceneLimit, scenePrefix,
+  type Origin, type Passage, type Scene, type SceneAction, type SceneInfo, type SceneRevision, type SceneTarget, type SceneTask } from "../shared/scene.ts"
 import { move } from "../shared/edits.ts"
 import { api, errorText, stream } from "./api.ts"
 import { sha256Hex } from "./plugins.ts"
@@ -10,6 +10,7 @@ import type { Desk } from "./desk.ts"
 
 type Preview = { request: RequestBody; bundle: ContextBundle; key: string }
 type Working = { controller: AbortController; session: string; status: string; text: string; transfer?: Transfer }
+type History = { rounds: SceneRevision[]; latest: Scene; selected: Scene; text: string; hash: string }
 
 export const scenePrompts = {
   draft: "顺着本章写到一个自然的场景终点，保留人物的口气和留白。",
@@ -27,6 +28,7 @@ export class Cowrite {
   job?: Working
   preview?: Preview
   sheet?: Scene
+  history?: History
   list: SceneInfo[] = []
   error = ""
   audit = ""
@@ -70,7 +72,7 @@ export class Cowrite {
     this.open = true
     this.useSelection = !!this.desk.selected && this.desk.selectionShared
     this.update()
-    if (!this.sheet && !this.unsaved) void this.refreshList()
+    if (!this.sheet && !this.unsaved && !this.history) void this.refreshList()
   }
   refreshList() {
     return this.run(async () => {
@@ -79,7 +81,7 @@ export class Cowrite {
   }
   startAnother() {
     if (this.working || this.unsaved) return
-    this.sheet = this.anchor = this.preview = this.focus = this.editDraft = undefined
+    this.sheet = this.anchor = this.preview = this.focus = this.editDraft = this.history = undefined
     this.audit = this.direction = this.question = this.error = ""
     this.useSelection = false
     void this.refreshList()
@@ -88,14 +90,81 @@ export class Cowrite {
     return this.run(async () => {
       const sheet = await this.archive<Scene>({ op: "read", scene })
       const text = this.desk.file.text
-      const digest = await sha256Hex(text)
-      const located = { ...sheet.origin, ...sheet.position }
-      this.anchor = chapterAnchor({ text, version: sheet.scene, selection: located }, located)
-      if (sheet.position?.conflict || digest !== located.hash || text !== this.desk.file.text) this.anchor.state = "conflict"
-      this.sheet = sheet
-      this.focus = this.editDraft = undefined
-      this.audit = this.direction = this.question = ""
-      this.preview = undefined
+      this.useSheet(sheet, text, await sha256Hex(text))
+    })
+  }
+  private useSheet(sheet: Scene, text: string, hash: string) {
+    const located = { ...sheet.origin, ...sheet.position }
+    this.anchor = chapterAnchor({ text, version: sheet.scene, selection: located }, located)
+    if (!savedSceneTarget(sheet, text, hash) || text !== this.desk.file.text) this.anchor.state = "conflict"
+    this.sheet = sheet
+    this.focus = this.editDraft = this.history = this.preview = undefined
+    this.audit = this.direction = this.question = ""
+  }
+
+  // Looking back must never replace the open sheet or its live CodeMirror anchor.
+  openHistory(scene: string) {
+    return this.run(async () => {
+      if (this.unsaved) return
+      const rounds = await this.archive<SceneRevision[]>({ op: "history", scene })
+      const first = rounds.find(r => !r.unavailable)
+      if (!first || first.unavailable) throw new Error("这场没有可读取的试读稿。请核对存档。")
+      const latest = await this.archive<Scene>({ op: "read", scene, rev: first.rev, stamp: first.stamp })
+      const text = this.desk.file.text
+      this.history = { rounds, latest, selected: latest, text, hash: await sha256Hex(text) }
+    })
+  }
+  viewRound(rev: number) {
+    return this.run(async () => {
+      const h = this.history
+      const round = h?.rounds.find(item => item.rev === rev)
+      if (!h || !round || round.unavailable) return
+      h.selected = rev === h.latest.rev ? h.latest :
+        await this.archive<Scene>({ op: "read", scene: h.latest.scene, rev, stamp: round.stamp })
+    })
+  }
+  closeHistory() {
+    if (this.working) return
+    this.history = undefined
+    this.error = ""
+    this.update()
+  }
+  get historyTarget(): SceneTarget | undefined {
+    const h = this.history
+    if (!h) return
+    const { text } = this.desk.file
+    const saved = !this.conflict && h.text === text && savedSceneTarget(h.selected, text, h.hash)
+    if (saved) return saved
+    const original = h.selected.origin.original
+    if (!original) return { from: text.length, to: text.length, kind: "end" }
+    const { from, to } = this.desk.view.state.selection.main
+    if (text.slice(from, to) === original) return { from, to, kind: "selection" }
+  }
+  get forkIssue() {
+    const sheet = this.history?.selected
+    const d = this.desk
+    if (!sheet || this.unsaved || !this.available || d.readOnly || sheet.origin.identity !== d.gate.identity)
+      return "必读资料或写作规则有变化。仍可查看和复制旧版。"
+    if (d.file.conflict) return "请先处理正文的版本冲突。"
+    if (d.file.dirty || d.file.saving || d.applying || d.view.composing) return "等正文保存后再另存。"
+    const sources = sheet.references ?? sheet.origin.refs
+    if (d.referencesBusy([...d.gate.docs.map(r => r.path), ...sources.map(r => r.path)])) return "请先保存改动中的参考资料。"
+    return ""
+  }
+  forkRound(target: SceneTarget) {
+    return this.run(async () => {
+      const h = this.history
+      const round = h?.rounds.find(r => r.rev === h.selected.rev)
+      if (!h || !round || round.unavailable) return
+      const text = this.desk.file.text
+      const hash = await sha256Hex(text)
+      const live = this.historyTarget
+      if (this.closed || this.forkIssue || this.desk.file.text !== text || !live ||
+          live.kind !== target.kind || live.from !== target.from || live.to !== target.to)
+        throw new Error(this.forkIssue || "正文或选区有变化，请重新核对。")
+      const next = await this.archive<Scene>({ op: "fork", scene: h.selected.scene,
+        rev: round.rev, stamp: round.stamp, head: h.rounds[0].rev, target: { ...target, hash } })
+      if (!this.closed) this.useSheet(next, text, hash)
     })
   }
 
@@ -166,6 +235,11 @@ export class Cowrite {
       const text = s.origin.prefix + s.text
       if (text === s.origin.original) throw new Error("工作稿与原文相同，无需写入。")
       this.desk.stageScene(s, { ...this.anchor, replacement: text, note: "作者已确认工作稿。点「接受」才会写入正文。" })
+      // The local range used for positioning is now marked by the review. Do
+      // not open the chat's “send selection” popover over its Accept button.
+      const selection = this.desk.view.state.selection.main
+      if (s.forkedFrom && !selection.empty && !this.desk.selectionShared &&
+          selection.from === this.anchor.from && selection.to === this.anchor.to) this.desk.clearSelection()
       this.open = false
     })
   }

@@ -5,12 +5,12 @@ import { confirmsScene, passageAt, sceneInstruction, sceneLimit, type Passage } 
 import type { Desk } from "./desk.ts"
 import type { Cowrite } from "./cowrite.ts"
 import { HandoffPanel } from "./Google.tsx"
+import { SceneHistory, scenePhases as phases } from "./SceneHistory.tsx"
 import { Icon, Modal } from "./ui.tsx"
 import { errorText } from "./api.ts"
 import "./scene.css"
 
 const positions = ["①", "②", "③", "④", "⑤"]
-const phases = { draft: "待试读", confirmed: "已通过", shelved: "已搁置" }
 const names = { draft: "试写一场", blind: "局部盲选", audit: "整场审读" }
 
 function BlindCount({ studio }: { studio: Cowrite }) {
@@ -124,16 +124,20 @@ function Trial({ studio, canSend }: { studio: Cowrite; canSend: boolean }) {
     <div className="scene-heading">
       <strong>{draft ? "试读稿" : phases[s.phase]}</strong>
       <small>第 {s.rev} 轮 · {count} 字</small>
-      <Icon className="push" label="放大试读" onClick={() => setLarge(true)}><Expand /></Icon>
+      <button type="button" className="text-btn push" onClick={() => void studio.openHistory(s.scene)}>历史版本</button>
+      <Icon label="放大试读" onClick={() => setLarge(true)}><Expand /></Icon>
       <Icon label="复制工作稿" onClick={() => void copy(studio.desk, s.text)}><Copy /></Icon>
     </div>
+    {s.forkedFrom && <small>从第 {s.forkedFrom.rev} 轮另存的新稿</small>}
     {s.local ? <details className="scene-effects"><summary>回看完整试读稿</summary>{preview()}</details> : preview()}
     {large && <Modal title="整场试读" wide close={() => setLarge(false)}>
       {preview(true)}
       <div className="buttons"><button className="primary" onClick={() => setLarge(false)}>
         {selected ? "带回选段" : "返回共写"}</button></div>
     </Modal>}
-    {!studio.staged && (studio.conflict || studio.changed) && <p className="memory-warn" role="alert">正文定位或写作资料有变化。两版都保留，请手动核对，无法直接送审。</p>}
+    {!studio.staged && (studio.conflict || studio.changed) && <p className="memory-warn" role="alert">
+      {studio.changed ? "写作资料已变，请手动核对，无法直接送审。" : "正文有变化。到「历史版本」手动核对位置，可另存新稿。"}
+    </p>}
     {s.origin.original && <details className="scene-effects"><summary>对照原稿</summary>
       <p className="trial-prose">{s.origin.original}</p></details>}
     {draft && !focus && !selected && <small>选中试读稿中的任意一句，可盲选或自己改写。</small>}
@@ -201,8 +205,11 @@ function Resume({ studio }: { studio: Cowrite }) {
   if (!studio.list.length) return null
   return <div className="scene-history">
     <strong>本章的场景记录</strong>
-    {studio.list.map(item => <button type="button" key={item.scene} disabled={item.unavailable} onClick={() => void studio.resume(item.scene)}>
-      <span>{!item.unavailable && <small>{item.blind ? "待盲选" : phases[item.phase]} · 第 {item.rev} 轮 · {new Date(item.time).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</small>}{item.brief}</span><ChevronRight />
+    {studio.list.map(item => <button type="button" key={item.scene}
+      onClick={() => void (item.unavailable ? studio.openHistory(item.scene) : studio.resume(item.scene))}>
+      <span>{item.unavailable ? <small>查看历史版本</small> :
+        <small>{item.blind ? "待盲选" : phases[item.phase]} · 第 {item.rev} 轮 · {new Date(item.time).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</small>}
+        {item.fromRev && "第 " + item.fromRev + " 轮另存 · "}{item.brief}</span><ChevronRight />
     </button>)}
   </div>
 }
@@ -259,13 +266,25 @@ function SceneScope({ preview }: { preview: NonNullable<Cowrite["preview"]> }) {
   </>
 }
 
+function DiscardTrial({ studio }: { studio: Cowrite }) {
+  const [confirm, setConfirm] = useState(false)
+  if (!confirm) return <button className="text-btn" disabled={studio.busy} onClick={() => setConfirm(true)}>放弃未存修改</button>
+  return <>
+    <p role="alert">放弃这次未存档的修改？已经存档的版本仍然保留。</p>
+    <button className="quiet" onClick={() => setConfirm(false)}>保留修改</button>
+    <button className="text-btn" disabled={studio.busy} onClick={() => {
+      studio.unsaved = undefined; studio.error = ""; studio.startAnother()
+    }}>确认放弃</button>
+  </>
+}
+
 export function ScenePanel({ desk, enabled, provider, config, reading, back }: {
   desk: Desk; enabled: boolean; provider: string; config: () => void; reading: () => void; back: () => void
 }) {
   const studio = desk.cowrite
   const { sheet, preview, job, unsaved } = studio
   const scroll = useRef<HTMLDivElement>(null)
-  useEffect(() => { if (scroll.current) scroll.current.scrollTop = 0 }, [sheet?.rev, preview, !!job])
+  useEffect(() => { if (scroll.current) scroll.current.scrollTop = 0 }, [sheet?.rev, preview, !!job, studio.history?.selected.rev])
   const canSend = enabled && !studio.changed
   return <section className="scene-panel" aria-label="场景共写">
     <div className="scene-heading">
@@ -276,17 +295,13 @@ export function ScenePanel({ desk, enabled, provider, config, reading, back }: {
     <div className="scene-scroll" ref={scroll}>
       {studio.error && <p role="alert" className="error">{studio.error}</p>}
       {!desk.gate.open && <button className="locked-link" onClick={reading}><BookOpen />{desk.gate.reason}</button>}
-      {!enabled && desk.gate.open && !job && <button className="text-btn" onClick={config}>连接 AI 服务</button>}
-      {studio.question && <div className="scene-note"><strong>先定下这一点</strong><p>{studio.question}</p></div>}
+      {!enabled && desk.gate.open && !job && !studio.history && <button className="text-btn" onClick={config}>连接 AI 服务</button>}
+      {studio.question && !studio.history && <div className="scene-note"><strong>先定下这一点</strong><p>{studio.question}</p></div>}
       {unsaved ? <div className="scene-note">
         <p className="trial-prose">{unsaved.text}</p>
         <button className="quiet" onClick={() => void copy(desk, JSON.stringify(unsaved, null, 2))}>复制接续记录</button>
         <button className="text-btn" onClick={() => void studio.retrySave()} disabled={studio.busy}><RotateCcw/>重试存档</button>
-        <button className="text-btn" onClick={() => {
-          if (window.confirm("放弃这次未存档的修改？已经存档的版本仍然保留。")) {
-            studio.unsaved = undefined; studio.error = ""; studio.startAnother()
-          }
-        }}>放弃未存修改</button>
+        <DiscardTrial studio={studio} />
       </div> : job ? <div className="scene-note">
         <p role="status">{job.status}</p>
         <button type="button" className="quiet" onClick={() => job.controller.abort()}><Square />停止生成</button>
@@ -303,6 +318,7 @@ export function ScenePanel({ desk, enabled, provider, config, reading, back }: {
         {preview.bundle.warnings.map((note, i) => <p className="memory-warn" key={i}>{note}</p>)}
         <p className="hint">包含正文、写作要求和核读资料。不会附带其他候选或聊天记录。</p>
       </div> : studio.busy ? <p role="status">正在核对场景…</p> :
+        studio.history ? <SceneHistory studio={studio} copy={text => void copy(desk, text)} /> :
         sheet ? <Trial key={sheet.rev} studio={studio} canSend={canSend} /> : <NewScene studio={studio} canSend={canSend} />}
     </div>
   </section>
