@@ -57,12 +57,14 @@ export interface RawEdit {
   alternatives?: Alternative[]
 }
 export interface Answer {
+  scene?: import("./scene.ts").SceneResult
   version: string
   reply: string
   edits: RawEdit[]
   ideas?: Idea[]
 }
 export interface RequestBody extends Frame {
+  scene?: import("./scene.ts").SceneTask
   context?: import("./memory.ts").ContextChoice
   project: string
   path: string
@@ -124,6 +126,7 @@ export interface ContextSummary {
   savedAt: number
 }
 export interface ChatEntry {
+  sceneReview?: boolean
   ideas?: Idea[]
   choiceCount?: number
   feedback?: { rating: "up" | "down"; tags: string[]; note: string; savedAt: number }

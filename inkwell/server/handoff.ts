@@ -6,7 +6,8 @@ import { promisify } from "node:util"
 import type { RequestBody } from "../shared/types.ts"
 import { desktopInfo } from "./google.ts"
 import { Problem, type Book } from "./files.ts"
-import { parseAnswer, instructions, outputSchema, type Emit } from "./protocol.ts"
+import { parseScene } from "./scene-model.ts"
+import { parseAnswer, writingModel, type Emit } from "./protocol.ts"
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 function cleanupDir(parent: string, directory: string) {
@@ -56,6 +57,7 @@ export async function askDesktop(book: Book, req: RequestBody, input: string, em
   const parent = realpathSync(parentRaw)
   const directory = join(parent, id)
   mkdirSync(directory, { mode: 0o700 })
+  const { instructions, outputSchema } = writingModel(req)
   const payload = [instructions.replace("不使用任何工具，不访问文件、命令、网络、插件、记忆或其他会话。", "仅允许按作者要求读取本次任务和写回复文件；不访问其他文件、命令、网络、插件、记忆或会话。"),
     "输出 JSON 格式 " + JSON.stringify(outputSchema), "本对话此前的讨论 " + JSON.stringify(req.prior ?? []), "本轮输入 " + input].join("\n\n")
   const full = "# Inkwell · " + req.version + "\n\n" + payload +
@@ -79,9 +81,9 @@ export async function askDesktop(book: Book, req: RequestBody, input: string, em
     function abort() { clear(); reject(new Problem("已停止等待桌面回复。")) }
     function cancel() { clear(); reject(new Problem("已取消本次桌面交接。")) }
     function accept(value: string) {
-      const answer = parseAnswer(value, req)
+      const answer = req.scene ? parseScene(value, req.scene) : parseAnswer(value, req)
       if (answer.version !== req.version) throw new Problem("交接版本不一致。请核对本次任务的版本号。")
-      clear(); resolve(JSON.stringify(answer))
+      clear(); resolve(req.scene ? value : JSON.stringify(answer))
     }
     const output = join(directory, "回复.json")
     let last = ""

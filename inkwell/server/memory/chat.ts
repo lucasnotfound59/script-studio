@@ -3,7 +3,8 @@ import { type Codex } from "../codex.ts"
 import { askCustom } from "../custom.ts"
 import { askGoogle } from "../google.ts"
 import { askDesktop } from "../handoff.ts"
-import { type Emit, parseAnswer } from "../protocol.ts"
+import { parseScene } from "../scene-model.ts"
+import { type Emit, parseAnswer, writingModel } from "../protocol.ts"
 import { writingGate } from "../rules.ts"
 import { discussionText } from "../../shared/choices.ts"
 import type { Answer, RequestBody } from "../../shared/types.ts"
@@ -22,7 +23,7 @@ export async function respond(hub:MemoryHub,book:Book,ask:RequestBody,gate:Gate,
   }
   signal.throwIfAborted()
   if(!await valid())throw new Problem("引用或写作规则刚有变化，请刷新上下文后重试。",409)
-  if(ask.provider==="codex"&&bundle.memoryRevision)await hub.call(book,"invalidateThread",{scope:bundle.scope})
+  if(!ask.scene&&ask.provider==="codex"&&bundle.memoryRevision)await hub.call(book,"invalidateThread",{scope:bundle.scope})
   start()
   emit({type:"context",stage:gate.stage,docs:gate.docs.map(d=>d.path),identity:gate.identity,bundle})
   const answer:Answer={version:ask.version,reply:"",edits:[]}
@@ -35,14 +36,16 @@ export async function respond(hub:MemoryHub,book:Book,ask:RequestBody,gate:Gate,
     const relay:Emit=e=>emit(e.type==="preview"&&packet.ask.policy==="advice"?{...e,reply:prefix+e.reply,replacement:""}:e)
     if(multipart)emit({type:"status",message:"正在检查全文 "+(i+1)+" / "+packets.length})
     const {input}=packet
+    const task = writingModel(packet.ask)
     const result=ask.provider==="codex"
-      ?await codex.ask(multipart?undefined:book,bundle.thread+"-"+i,input,relay,signal,undefined,
+      ?await codex.ask(multipart || ask.scene ? undefined : book,bundle.thread+"-"+i,input,relay,signal,task,
         history.length?JSON.stringify({...JSON.parse(input),discussion:undefined}):undefined)
-      :ask.provider==="custom"?await askCustom(ask.custom!,input,history,relay,signal)
-      :ask.provider==="antigravity"?await askGoogle(input,history,ask.google!.model,relay,signal)
+      :ask.provider==="custom"?await askCustom(ask.custom!,input,history,relay,signal,task)
+      :ask.provider==="antigravity"?await askGoogle(input,history,ask.google!.model,relay,signal,task)
       :await askDesktop(book,packet.ask,input,relay,signal)
     signal.throwIfAborted()
-    const parsed=parseAnswer(result.raw,packet.ask)
+    const parsed=ask.scene ? parseScene(result.raw,ask.scene) : parseAnswer(result.raw,packet.ask)
+    if (parsed.scene) answer.scene = parsed.scene
     model=result.model
     deltas+=result.deltas
     if(parsed.version!==ask.version)answer.version="stale-"+ask.version
@@ -58,7 +61,7 @@ export async function respond(hub:MemoryHub,book:Book,ask:RequestBody,gate:Gate,
     answer.version="stale-"+ask.version
   }
   const discussion=discussionText(answer)
-  if(answer.version===ask.version && !answer.edits.length && packets.length===1 && discussion.length<=8000){
+  if(!ask.scene && answer.version===ask.version && !answer.edits.length && packets.length===1 && discussion.length<=8000){
     const turns:HistoryTurn[]=[...history.slice(-10),{role:"user",content:ask.prompt},{role:"assistant",content:discussion}]
     hub.notify(book,"recentTurns",{scope:bundle.scope,turns,thread:ask.provider==="codex"?bundle.thread:undefined,profile:bundle.profile,currentHash:bundle.currentHash})
   }
