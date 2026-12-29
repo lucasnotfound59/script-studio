@@ -19,7 +19,7 @@ function label(round: SceneRevision) {
 function Destination({ studio, target }: { studio: Cowrite; target?: SceneTarget }) {
   const [confirmed, setConfirmed] = useState(false)
   const [acknowledged, setAcknowledged] = useState(false)
-  const pending = !!(studio.editDraft?.text.trim() || studio.direction.trim())
+  const pending = !!(studio.editDraft?.text.trim() || studio.direction.trim() || studio.reply.trim() || studio.rounds.dirty)
   const text = studio.desk.file.text
   if (!target) return <p className="memory-warn">正文改过了。请在左侧正文中选中与上面原文完全相同的文字，再核对位置。</p>
   const { from, to, kind } = target
@@ -62,6 +62,8 @@ export function SceneHistory({ studio, copy }: { studio: Cowrite; copy: (text: s
     </select>
     {rounds.some(r => r.unavailable) && <p className="memory-warn">部分记录无法读取，仍可查看其余版本。</p>}
     <textarea aria-label="历史试读稿" className="trial-text trial-prose" rows={7} readOnly value={selected.text} />
+    {selected.annotation?.feedback && <p className="scene-note">作者当时的反馈　{selected.annotation.feedback}</p>}
+    {selected.annotation?.next && <p className="scene-note">接续提示　{selected.annotation.next}</p>}
     {selected.local && <details className="scene-effects" key={selected.rev}>
       <summary>查看这一轮的 {selected.local.options.length} 个盲选版本</summary>
       <p>原句　{selected.local.quote}</p>

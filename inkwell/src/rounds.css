@@ -1,0 +1,31 @@
+/* Keep the manuscript visible while a round is in progress. */
+.scene-panel > .scene-heading button { flex: none; }
+.scene-panel > .scene-heading { gap: 5px; }
+.scene-panel > .scene-heading small { max-width: 28%; }
+.round-panel, .round-archive { min-width: 0; overflow-wrap: anywhere; }
+.round-panel .scene-heading { flex-wrap: wrap; }
+.round-panel .scene-option small, .round-archive small { display: block; color: var(--label); }
+.scene-panel .scene-scroll button.quiet[aria-pressed=true] { border-color: var(--accent); color: var(--accent-ink); background: var(--active); }
+.scene-panel .round-resume .scene-heading button { width: auto; gap: 3px; }
+.round-select {
+  width: 100%; min-width: 0; margin-block: 6px; border: 1px solid var(--line);
+  background: var(--field); color: var(--ink); border-radius: 6px; padding: 7px 8px;
+  font: 13px/1.6 var(--ui); text-overflow: ellipsis;
+}
+.round-panel .trial-prose { max-height: 36vh; overflow: auto; }
+.round-decisions { list-style: none; padding-inline-start: 0; margin: 8px 0 12px; }
+.round-decisions li { padding: 8px 0; border-top: 1px solid var(--line); }
+.round-decisions p, .round-archive p { margin: 4px 0 8px; white-space: pre-wrap; }
+.round-archive .archive-picker { display: flex; align-items: center; gap: 8px; }
+.archive-picker button { flex-shrink: 0; }
+.round-archive .scene-actions, .round-archive label { font-size: 13px; }
+.round-archive .archive-copy { margin-block: 14px; padding: 12px 20px; background: var(--field); border: 1px solid var(--line); border-radius: 9px; }
+.round-archive .archive-copy h3 { font: 600 18px/1.6 var(--song); margin: 9px 0; }
+.round-archive .check { padding-block: 5px; }
+.round-archive .round-option { padding-block: 8px; border-top: 1px solid var(--line); }
+.round-archive summary { color: var(--accent-ink); padding-block: 6px; cursor: pointer; }
+.round-tools .check { padding-block: 4px; }
+.round-panel .round-select { display: block; }
+.scene-brief .field { display:flex; flex-direction:column; gap:4px; margin-block:10px; }
+.scene-brief textarea { font-size:14px; line-height:1.6; resize:vertical; width:100%; background:var(--field); border:1px solid var(--line); padding:8px; border-radius:6px; }
+.scene-brief .hint { line-height:1.7; color:var(--muted); font-size:13px; }

@@ -2,7 +2,7 @@ import { ContextLink, ContextSheet } from "./ContextSheet.tsx"
 import { MemoryEditor, newMemory } from "./MemoryEditor.tsx"
 import { FeedbackDialog } from "./FeedbackDialog.tsx"
 import { HandoffPanel } from "./Google.tsx"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react"
 import { diffChars } from "diff"
 import {
   ArrowUp, ChevronDown, ChevronRight, Check, Copy, X, PencilLine, Lightbulb, ArrowRight,
@@ -12,7 +12,6 @@ import {
 } from "lucide-react"
 import { Conversations } from "./Conversations.tsx"
 import { ChoiceCountMenu, IdeaList, OtherVersions, VariantPicker } from "./WritingChoices.tsx"
-import { ScenePanel } from "./ScenePanel.tsx"
 import { variantId, variantIndex } from "../shared/edits.ts"
 import { AssistantMark, Buttons, Icon, Modal } from "./ui.tsx"
 import { hanCount, title, type Policy, type Review, type DocumentData, type ChatEntry, type ContextSummary } from "../shared/types.ts"
@@ -278,6 +277,8 @@ function References({ desk, close }: { desk: Desk; close: () => void }) {
   </Modal>
 }
 
+const ScenePanel = lazy(() => import("./ScenePanel.tsx").then(module => ({ default: module.ScenePanel })))
+
 export function Chat({ desk, config, connected, connect, reading, jump, background, changing, settings, rules, mark, active, onCreativity, suggestionFeedback }: {
   active: boolean
   changing: boolean; settings:()=>void; rules:()=>void; onCreativity?: (value: Creativity) => Promise<void>
@@ -417,8 +418,10 @@ export function Chat({ desk, config, connected, connect, reading, jump, backgrou
       </button>
       <small className="push">{desk.session.name}</small>
     </div>
-    <ScenePanel desk={desk} enabled={enabled} provider={provider} config={config} reading={reading}
-      back={() => { desk.cowrite.open = false; desk.cowrite.clearPreview() }} />
+    <Suspense fallback={<p className="hint" role="status">正在打开共写记录…</p>}>
+      <ScenePanel desk={desk} enabled={enabled} provider={provider} config={config} reading={reading}
+        back={() => { desk.cowrite.open = false; desk.cowrite.clearPreview() }} />
+    </Suspense>
   </aside>
   const quick = <div className="tool-list">
     {tools.map(t => <button key={t.name} onClick={() => choose(t)} title={t.prompt}>
@@ -456,7 +459,7 @@ export function Chat({ desk, config, connected, connect, reading, jump, backgrou
       </button>
       {desk.cowrite.available && <button type="button" className="cowrite-link push" onClick={cowrite}
         title="整场试读、局部盲选和场景记录" disabled={!!job}>
-        <Feather />{desk.cowrite.working ? "共写中" : desk.cowrite.sheet ? "继续试读" : "共写一场"}
+        <Feather />{desk.cowrite.working ? "共写中" : desk.cowrite.rounds.current ? "继续共写" : desk.cowrite.sheet ? "继续试读" : "共写一场"}
       </button>}
       <button className={desk.cowrite.available ? "" : "push"} onClick={reading} title="查看自动提示词和本轮必读资料"><BookOpen />{desk.gate.docs.length ? desk.gate.docs.length + " 份资料" : "规则"}</button>
     </div>
