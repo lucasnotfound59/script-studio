@@ -1,0 +1,49 @@
+.thread-row button.cowrite-link { color: var(--accent-ink); flex: none; background: var(--active); padding-inline: 8px; }
+.thread-row button.cowrite-link:hover:not(:disabled) { background: var(--accent); color: var(--on-accent); }
+.chat-head > small { max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scene-panel { display: flex; flex: 1; min-height: 0; flex-direction: column; overflow-wrap: anywhere; }
+.scene-panel > .scene-heading { border-bottom: 1px solid var(--line); padding: 6px 12px; }
+.scene-heading, .scene-actions, .scene-count { display: flex; align-items: center; gap: 7px; }
+.scene-heading { min-width: 0; min-height: 30px; }
+.scene-heading strong, .scene-history strong { font: 600 14px/1.55 var(--ui); white-space: nowrap; }
+.scene-heading small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.scene-heading .icon { width: 25px; height: 25px; }
+.scene-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 16px 17px 30px; }
+.scene-scroll h3 { font: 600 19px/1.5 var(--song); color: var(--ink); margin: 5px 0 12px; }
+.scene-scroll .hint, .scene-scroll small, .scene-count { color: var(--muted); font-size: 12px; line-height: 1.75; }
+.scene-scroll .hint { margin: 7px 0 13px; }
+.scene-scroll button, .scene-heading button.text-btn { font-size: 12px; }
+.scene-scroll .quiet, .scene-scroll .primary { padding: 7px 11px; gap: 6px; }
+.scene-panel svg { width: 14px; height: 14px; flex-shrink: 0; }
+.scene-actions { flex-wrap: wrap; margin: 8px 0; }
+.scene-count select { padding: 4px 5px; background: var(--field); color: var(--label); border: 1px solid var(--line); border-radius: 5px; }
+.scene-instruction, .trial-text {
+  display: block; border: 1px solid var(--line); border-radius: 8px; width: 100%; padding: 11px;
+  resize: vertical; margin: 10px 0; background: var(--field); font: 14px/1.75 var(--ui);
+}
+.trial-prose { white-space: pre-wrap; font: 16px/1.95 var(--song); color: var(--body); overflow-wrap: anywhere; }
+.trial-text { min-height: 120px; max-height: 45vh; }
+dialog .trial-text { height: 60vh; max-height: 65vh; padding: 20px 6%; font-size: 19px; line-height: 2; }
+.scene-points, .scene-history, .scene-focus, .scene-end { margin-top: 15px; padding-top: 11px; border-top: 1px solid var(--line); }
+.scene-history button, .scene-points button { display: flex; width: 100%; text-align: left; gap: 7px; padding: 8px 5px; }
+.scene-history button span, .scene-points button span:nth-child(2) {
+  flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px;
+}
+.scene-history button small { display: block; font-size: 11px; color: var(--accent-ink); }
+.scene-points > b, .scene-note strong { color: var(--accent-ink); font-size: 13px; }
+.scene-points button span:first-child, .scene-option b { color: var(--accent-ink); font-size: 16px; font-weight: 500; }
+.scene-points button[aria-pressed=true] { color: var(--accent-ink); background: var(--active); }
+.scene-effects { padding: 6px 0; color: var(--label); font-size: 13px; line-height: 1.8; }
+.scene-effects summary { cursor: pointer; color: var(--accent-ink); }
+.scene-effects p, .scene-preview p, .scene-note p { white-space: pre-wrap; margin: 6px 0 10px; line-height: 1.85; }
+.scene-note { margin: 15px 0 10px; border-left: 2px solid var(--accent); padding-left: 10px; }
+.passage-picker p { margin: 4px 0 10px; }
+.scene-lead .trial-prose { font-size: 14px; color: var(--muted); }
+.scene-option { position: relative; padding: 10px 0 5px 26px; border-top: 1px solid var(--line); }
+.scene-option b { position: absolute; top: 15px; left: 0; }
+.scene-option p { margin-bottom: 0; }
+.scene-option button.text-btn { padding-inline: 0; }
+.scene-preview details { border-bottom: 1px solid var(--line); }
+.scene-preview details p { max-height: 30vh; overflow: auto; padding-right: 4px; }
+.scene-preview .scene-note .trial-prose { max-height: 19vh; overflow: auto; }
+.scene-preview details details { padding-left: 10px; }

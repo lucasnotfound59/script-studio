@@ -13,7 +13,7 @@ const accessExtensions = (locked: boolean) => [EditorState.readOnly.of(locked), 
 export function setLocked(view: EditorView, locked: boolean) {
   if (view.state.readOnly !== locked) view.dispatch({ effects: access.reconfigure(accessExtensions(locked)) })
 }
-export const aiAction = StateEffect.define<{ id: string; proposal: string; accepted: boolean }>()
+export const aiAction = StateEffect.define<{ id: string; proposal: string; accepted: boolean; sceneReview?: boolean }>()
 const paint = StateEffect.define<DecorationSet>()
 const reviewField = StateField.define<DecorationSet>({
   create: () => Decoration.none,

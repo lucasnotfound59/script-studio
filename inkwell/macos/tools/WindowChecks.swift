@@ -81,6 +81,13 @@ func runNativeChecks(_ web: WKWebView) {
         }
         const draft = document.querySelector(".cm-content")
         require(draft.isContentEditable, "editable")
+        await until(() => button("共写一场"), "novel co-writing available")
+        button("共写一场").click()
+        await until(() => document.querySelector(".scene-instruction") && button("试写一场"), "scene panel")
+        require(button("试写一场").disabled && button("只审读").disabled, "no offline scene requests")
+        button("对话").click()
+        await until(() => document.querySelector(".composer textarea"), "return to chat")
+        require(draft === document.querySelector(".cm-content"), "same editor after co-writing")
         draft.focus()
         const line = draft.querySelectorAll(".cm-line")[2]
         const selection = getSelection()

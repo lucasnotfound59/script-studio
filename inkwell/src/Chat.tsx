@@ -12,6 +12,7 @@ import {
 } from "lucide-react"
 import { Conversations } from "./Conversations.tsx"
 import { ChoiceCountMenu, IdeaList, OtherVersions, VariantPicker } from "./WritingChoices.tsx"
+import { ScenePanel } from "./ScenePanel.tsx"
 import { variantId, variantIndex } from "../shared/edits.ts"
 import { AssistantMark, Buttons, Icon, Modal } from "./ui.tsx"
 import { hanCount, title, type Policy, type Review, type DocumentData, type ChatEntry, type ContextSummary } from "../shared/types.ts"
@@ -308,6 +309,7 @@ export function Chat({ desk, config, connected, connect, reading, jump, backgrou
   const geminiModel = desk.custom && "route" in desk.custom ? desk.custom.model || "Gemini" : "Gemini"
   const provider = desk.route === "antigravity" ? geminiModel : desk.custom ? desk.custom.model : "Codex"
   const enabled = !changing && !job && !desk.applying && desk.ready && desk.gate.open && (!!desk.custom || connected)
+    && desk.cowrite.job?.session !== desk.conversation
   const showSelectionPopover = !!selected && !desk.selectionShared && selectionDismissed !== selectionKey
   const disabledReason = changing ? "正在切换文件，请稍候。"
     : !desk.ready ? "正在读取对话记录，请稍候。"
@@ -403,6 +405,20 @@ export function Chat({ desk, config, connected, connect, reading, jump, backgrou
     input.current?.focus()
     return true
   }
+  function cowrite() {
+    close()
+    desk.cowrite.show()
+  }
+  if (desk.cowrite.open && desk.cowrite.available) return <aside className="chat" aria-label="协作对话">
+    <div className="chat-head bar">
+      <button className="provider" onClick={config} aria-label="选择 AI 服务">
+        <AssistantMark /><strong>{provider}</strong><ChevronDown />
+      </button>
+      <small className="push">{desk.session.name}</small>
+    </div>
+    <ScenePanel desk={desk} enabled={enabled} provider={provider} config={config} reading={reading}
+      back={() => { desk.cowrite.open = false; desk.cowrite.clearPreview() }} />
+  </aside>
   const quick = <div className="tool-list">
     {tools.map(t => <button key={t.name} onClick={() => choose(t)} title={t.prompt}>
       <t.icon /><span>{t.name}</span><ArrowRight className="arrow" />
@@ -437,7 +453,11 @@ export function Chat({ desk, config, connected, connect, reading, jump, backgrou
         {desk.running > (job ? 1 : 0) ? <small>另有 {desk.running - (job ? 1 : 0)} 条生成中</small> :
           desk.sessions.some(s => s.unread) ? <i className="unread" /> : null}
       </button>
-      <button className="push" onClick={reading} title="查看自动提示词和本轮必读资料"><BookOpen />{desk.gate.docs.length ? desk.gate.docs.length + " 份资料" : "规则"}</button>
+      {desk.cowrite.available && <button type="button" className="cowrite-link push" onClick={cowrite}
+        title="整场试读、局部盲选和场景记录" disabled={!!job}>
+        <Feather />{desk.cowrite.working ? "共写中" : desk.cowrite.sheet ? "继续试读" : "共写一场"}
+      </button>}
+      <button className={desk.cowrite.available ? "" : "push"} onClick={reading} title="查看自动提示词和本轮必读资料"><BookOpen />{desk.gate.docs.length ? desk.gate.docs.length + " 份资料" : "规则"}</button>
     </div>
     <ContextLink desk={desk} open={() => { setSummaryEntry(undefined); setPopup("context") }}/>
     <div className="chat-body" ref={log} onScroll={e => {
@@ -474,7 +494,7 @@ export function Chat({ desk, config, connected, connect, reading, jump, backgrou
                     ...newMemory(idea.detail, "作者决定", idea.title.slice(0, 48)),
                     reason: "对话「" + desk.session.name + "」 · " + entryAuthor
                   })} />}
-              {!working && entry.reply && !entry.error && !entry.stopped && <div className="feedback-actions" aria-label="回复反馈">
+              {!working && !entry.sceneReview && entry.reply && !entry.error && !entry.stopped && <div className="feedback-actions" aria-label="回复反馈">
                 <span>这条回复有帮助吗？</span>
                 <button aria-label="有帮助" className={entry.feedback?.rating === "up" ? "selected" : ""}
                   onClick={() => setFeedback({ entry, rating: "up" })}><ThumbsUp /></button>
@@ -491,7 +511,7 @@ export function Chat({ desk, config, connected, connect, reading, jump, backgrou
                 <button className="primary" disabled={desk.applying || desk.file.conflict || desk.readOnly} onClick={() => void desk.acceptAll(entry.id)}><Check />全部接受 ({pendingReviews.length})</button>
                 <button className="quiet" onClick={() => desk.rejectAll(entry.id)}><X />全部拒绝</button>
               </div>}
-              {entry.reviews.map(r => <Suggestion key={r.id} r={r} desk={desk} suggestionFeedback={suggestionFeedback} />)}
+              {entry.reviews.map(r => <Suggestion key={r.id} r={r} desk={desk} suggestionFeedback={entry.sceneReview ? undefined : suggestionFeedback} />)}
               {!working && !entry.stale && !entry.error && !entry.stopped && fewOptions &&
                 <div className="more-choices">
                   <span>本次方案少于 {requested} 个</span>
@@ -503,7 +523,7 @@ export function Chat({ desk, config, connected, connect, reading, jump, backgrou
                       }
                     }}>补充思路</button>
                 </div>}
-              {hasStaleReviews && <button type="button" className="text-btn" disabled={!enabled} onClick={() => {
+              {hasStaleReviews && !entry.sceneReview && <button type="button" className="text-btn" disabled={!enabled} onClick={() => {
                 follow.current = true
                 void desk.submit(entry.prompt, entry.policy)
               }}><RefreshCw />基于最新正文重试</button>}
@@ -511,7 +531,7 @@ export function Chat({ desk, config, connected, connect, reading, jump, backgrou
                 follow.current = true
                 void desk.refreshAndResend(entry)
               }}><RefreshCw />刷新上下文并重发</button>}
-              {!working&&!entry.stopped&&!entry.error&&!entry.stale&&entry.reply&&!entry.ideas?.length&&<button className="decision-link" onClick={()=>{
+              {!working&&!entry.sceneReview&&!entry.stopped&&!entry.error&&!entry.stale&&entry.reply&&!entry.ideas?.length&&<button className="decision-link" onClick={()=>{
                 const text=entry.reply.length<=6000?entry.reply:""
                 setDecision({...newMemory(text,"作者决定",entry.prompt.slice(0,48)),reason:"对话「"+desk.session.name+"」 · "+entryAuthor})
               }}><BookOpen/>存为作者决定</button>}
