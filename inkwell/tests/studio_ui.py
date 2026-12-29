@@ -65,8 +65,20 @@ try:
             expect(page.locator(".cm-content")).to_contain_text("45分钟")
             expect(page.locator(".cm-content")).not_to_contain_text("CONFIG-r")
             expect(page.locator(".cm-content")).to_have_attribute("contenteditable", "false")
-            workbench()
-            page.locator(".flow-header button").filter(has_text="进度").click()
+            # A freshly mounted header must not accept a click while the first
+            # local inspection is still replacing the placeholder layout.
+            initial = []
+            page.route(url + "api/workflow", initial.append, times=1)
+            with page.expect_request(url + "api/workflow"):
+                workbench()
+            progress_tab = page.locator(".flow-header button").filter(has_text="进度")
+            expect(progress_tab).to_be_disabled()
+            expect(progress_tab).to_have_text("进度")
+            assert initial[0].request.post_data_json["action"] == "inspect"
+            initial[0].continue_()
+            expect(progress_tab).to_have_text("进度 0/8")
+            progress_tab.click()
+            expect(progress_tab).to_have_attribute("aria-pressed", "true")
             expect(page.locator(".tasks")).to_contain_text("第1集审稿")
             page.locator(".task > button").first.click()
             page.screenshot(path=RESULTS / "studio-queue.png")

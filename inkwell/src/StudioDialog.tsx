@@ -142,7 +142,7 @@ export function StudioDialog({ book, desk, close, select, changed, create, backg
     close()
   }
   const requestTab = (target: "active" | "queue" | "changes" | "rework" | "basis") => {
-    if (busy || target === tab) return
+    if (busy || !flow || target === tab) return
     if (dirty) { setPendingLeave({ kind: "tab", target }); return }
     if (target === "changes") void run("scan")
     else setTab(target)
@@ -187,11 +187,11 @@ export function StudioDialog({ book, desk, close, select, changed, create, backg
   const currentStepIdx = steps.indexOf(mappedStep)
   const unreadBatches = source ? Math.max(0, Math.ceil(source.cutoff / 5) - (seen + 1)) : 0
   return <Modal title="剧本工作台" close={requestClose} wide>
-    <div className="flow-header">
-      <button aria-pressed={tab === "active"} disabled={busy} onClick={() => requestTab("active")}>当前任务</button>
-      <button aria-pressed={tab === "queue"} disabled={busy} onClick={() => requestTab("queue")}>进度 {done}/{flow?.tasks.length ?? 0}</button>
-      <button aria-pressed={tab === "changes"} disabled={busy} onClick={() => requestTab("changes")}>核对改动</button>
-      <button aria-pressed={tab === "rework"} disabled={busy} onClick={() => requestTab("rework")}>回改与复查</button>
+    <div className="flow-header" aria-busy={busy || (!flow && !error)}>
+      <button aria-pressed={tab === "active"} disabled={busy || !flow} onClick={() => requestTab("active")}>当前任务</button>
+      <button aria-pressed={tab === "queue"} disabled={busy || !flow} onClick={() => requestTab("queue")}>进度{flow && " " + done + "/" + flow.tasks.length}</button>
+      <button aria-pressed={tab === "changes"} disabled={busy || !flow} onClick={() => requestTab("changes")}>核对改动</button>
+      <button aria-pressed={tab === "rework"} disabled={busy || !flow} onClick={() => requestTab("rework")}>回改与复查</button>
       <Icon className="push" label="刷新工作台" disabled={busy} onClick={() => void run("inspect")}><RefreshCw /></Icon>
     </div>
     {pendingLeave && <div className="flow-error" role="alert">
