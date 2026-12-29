@@ -13,6 +13,8 @@ type Working = { controller: AbortController; session: string; status: string; t
 type History = { rounds: SceneRevision[]; latest: Scene; selected: Scene; text: string; hash: string }
 
 export const scenePrompts = {
+  plan: "先想清这一场要发生什么，列出可选方向和各自对后文的影响。",
+  paragraph: "只写接下来的一段，保留人物所知和已定前文，给几种能接上的写法。",
   draft: "顺着本章写到一个自然的场景终点，保留人物的口气和留白。",
   blind: "只改这段，保留原意、视角和已知事实，试几种不同的落笔方式。",
   audit: "请读完整场，指出最影响阅读的衔接和节奏问题，只给意见。"

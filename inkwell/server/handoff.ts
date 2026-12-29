@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto"
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { promisify } from "node:util"
-import type { RequestBody } from "../shared/types.ts"
+import type { Answer, RequestBody } from "../shared/types.ts"
 import { desktopInfo } from "./google.ts"
 import { Problem, type Book } from "./files.ts"
 import { parseScene } from "./scene-model.ts"
@@ -59,7 +59,7 @@ export async function askDesktop(book: Book, req: RequestBody, input: string, em
   mkdirSync(directory, { mode: 0o700 })
   const { instructions, outputSchema } = writingModel(req)
   const payload = [instructions.replace("不使用任何工具，不访问文件、命令、网络、插件、记忆或其他会话。", "仅允许按作者要求读取本次任务和写回复文件；不访问其他文件、命令、网络、插件、记忆或会话。"),
-    "输出 JSON 格式 " + JSON.stringify(outputSchema), "本对话此前的讨论 " + JSON.stringify(req.prior ?? []), "本轮输入 " + input].join("\n\n")
+    "输出 JSON 格式 " + JSON.stringify(outputSchema), "本对话此前的讨论 " + JSON.stringify(req.scene ? [] : req.prior ?? []), "本轮输入 " + input].join("\n\n")
   const full = "# Inkwell · " + req.version + "\n\n" + payload +
     "\n\n如果你在一个交接文件夹内工作，只将 JSON 结果写到该文件夹的「回复.json」。不要访问其他文件。也可以只在对话里输出 JSON。"
   writeFileSync(join(directory, "任务.md"), full, { flag: "wx", mode: 0o600 })
@@ -70,7 +70,7 @@ export async function askDesktop(book: Book, req: RequestBody, input: string, em
     throw error
   }
   const expiresAt = Date.now() + 60 * 60_000
-  const raw = await new Promise<string>((resolve, reject) => {
+  const answer = await new Promise<Answer>((resolve, reject) => {
     const clear = () => {
       clearInterval(poll)
       clearTimeout(timer)
@@ -81,9 +81,11 @@ export async function askDesktop(book: Book, req: RequestBody, input: string, em
     function abort() { clear(); reject(new Problem("已停止等待桌面回复。")) }
     function cancel() { clear(); reject(new Problem("已取消本次桌面交接。")) }
     function accept(value: string) {
-      const answer = req.scene ? parseScene(value, req.scene) : parseAnswer(value, req)
-      if (answer.version !== req.version) throw new Problem("交接版本不一致。请核对本次任务的版本号。")
-      clear(); resolve(req.scene ? value : JSON.stringify(answer))
+      const parsed = req.scene ? parseScene(value, req.scene) : parseAnswer(value, req)
+      if (parsed.version !== req.version) throw new Problem("交接版本不一致。请核对本次任务的版本号。")
+      // Pass the validated answer through. Parsing the raw reply a second
+      // time would shuffle the same blind round twice.
+      clear(); resolve(parsed)
     }
     const output = join(directory, "回复.json")
     let last = ""
@@ -109,5 +111,5 @@ export async function askDesktop(book: Book, req: RequestBody, input: string, em
     waits.set(id, { bookId: book.info.id, directory, app, accept, cancel })
     emit({ type: "handoff", id, label, prompt: full, version: req.version, expiresAt })
   })
-  return { raw, model: label, deltas: 0 }
+  return { answer, model: label, deltas: 0 }
 }

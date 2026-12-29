@@ -15,6 +15,7 @@ import type { MemoryHub } from "./hub.ts"
 
 export async function respond(hub:MemoryHub,book:Book,ask:RequestBody,gate:Gate,codex:Codex,
   emit:Emit,signal:AbortSignal,start:()=>void) {
+  if(ask.scene&&!ask.context?.preview)throw new Problem("请先核对本场资料和写作范围。",409)
   const {bundle,packets,history}=await assemble(hub,book,ask,gate)
   const valid=async()=>{
     const live=await writingGate(book,ask.path,ask.mode)
@@ -33,7 +34,12 @@ export async function respond(hub:MemoryHub,book:Book,ask:RequestBody,gate:Gate,
     if(i && !await valid())throw new Problem("资料已改变，已停止后续分段检查。请刷新后重新检查全文。")
     const multipart=packets.length>1
     const prefix=multipart?answer.reply+(i?"\n\n":"")+"第 "+(i+1)+" / "+packets.length+" 段\n":""
-    const relay:Emit=e=>emit(e.type==="preview"&&packet.ask.policy==="advice"?{...e,reply:prefix+e.reply,replacement:""}:e)
+    const relay:Emit=e=>{
+      // A choice has no public number or position until the entire offer
+      // is valid and shuffled. Even malformed partial JSON stays private.
+      if(e.type==="preview"&&ask.scene&&["plan","paragraph","blind"].includes(ask.scene.action))return
+      emit(e.type==="preview"&&packet.ask.policy==="advice"?{...e,reply:prefix+e.reply,replacement:""}:e)
+    }
     if(multipart)emit({type:"status",message:"正在检查全文 "+(i+1)+" / "+packets.length})
     const {input}=packet
     const task = writingModel(packet.ask)
@@ -44,7 +50,7 @@ export async function respond(hub:MemoryHub,book:Book,ask:RequestBody,gate:Gate,
       :ask.provider==="antigravity"?await askGoogle(input,history,ask.google!.model,relay,signal,task)
       :await askDesktop(book,packet.ask,input,relay,signal)
     signal.throwIfAborted()
-    const parsed=ask.scene ? parseScene(result.raw,ask.scene) : parseAnswer(result.raw,packet.ask)
+    const parsed="answer" in result ? result.answer : ask.scene ? parseScene(result.raw,ask.scene) : parseAnswer(result.raw,packet.ask)
     if (parsed.scene) answer.scene = parsed.scene
     model=result.model
     deltas+=result.deltas
@@ -60,6 +66,7 @@ export async function respond(hub:MemoryHub,book:Book,ask:RequestBody,gate:Gate,
     answer.reply+="\n\n引用、作者决定或工作步骤在生成期间发生变化。以下内容仅供参考，请重新核对后生成。"
     answer.version="stale-"+ask.version
   }
+  if(ask.scene&&answer.version!==ask.version)delete answer.scene
   const discussion=discussionText(answer)
   if(!ask.scene && answer.version===ask.version && !answer.edits.length && packets.length===1 && discussion.length<=8000){
     const turns:HistoryTurn[]=[...history.slice(-10),{role:"user",content:ask.prompt},{role:"assistant",content:discussion}]

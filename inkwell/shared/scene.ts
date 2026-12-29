@@ -1,6 +1,6 @@
 import type { Frame, Review, Selection } from "./types.ts"
 
-export type SceneAction = "draft" | "blind" | "audit"
+export type SceneAction = "draft" | "blind" | "audit" | "plan" | "paragraph"
 export type SceneSequence = { plans: string[]; prefix: string; original?: string }
 export interface SceneTask {
   action: SceneAction

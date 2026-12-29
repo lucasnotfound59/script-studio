@@ -11,7 +11,7 @@ import { errorText } from "./api.ts"
 import "./scene.css"
 
 const positions = ["①", "②", "③", "④", "⑤"]
-const names = { draft: "试写一场", blind: "局部盲选", audit: "整场审读" }
+const names = { draft: "试写一场", blind: "局部盲选", audit: "整场审读", plan: "先选构思", paragraph: "逐段盲选" }
 
 function BlindCount({ studio }: { studio: Cowrite }) {
   return <label className="scene-count">盲选

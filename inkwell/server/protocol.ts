@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { sceneInput, sceneModel, sceneTaskSchema } from "./scene-model.ts"
+import { sceneLimit } from "../shared/scene.ts"
 import { optionCount } from "../shared/choices.ts"
 import { creativityInstructions, type Gate } from "../shared/workbench.ts"
 import { choiceCounts, defaultChoiceCount, maxChars, maxContext, type Answer, type RequestBody, type StreamEvent } from "../shared/types.ts"
@@ -85,8 +86,10 @@ export function writingModel(req: RequestBody): ModelTask {
 export function promptFor(book: Book, req: RequestBody, gate?: Gate) {
   const { text, selection: { from, to } } = req
   if (from > to || to > text.length) throw new Problem("选区已经失效，请重新选择。")
-  if (req.scene && (req.mode !== "novel" || book.info.studio || gate?.stage !== "小说正文" || req.policy !== "advice"))
+  if (req.scene && (req.mode !== "novel" || book.info.studio || gate?.stage !== "小说正文" || !gate.open || req.policy !== "advice"))
     throw new Problem("场景共写只能在小说正文中试读。")
+  if (req.scene && to - from > sceneLimit) throw new Problem("选区超过 1.6 万字符，请选一场或一段。")
+  const workingScene = req.scene && sceneInput(req.scene)
   const doc = book.read(req.path)
   if (doc.readOnly && req.policy !== "advice") throw new Problem("这个文件只支持讨论。")
   if (book.info.studio && !gate) throw new Problem("请先核对剧本步骤。")
@@ -103,13 +106,14 @@ export function promptFor(book: Book, req: RequestBody, gate?: Gate) {
     }
     return { path, text: file.text.slice(selected.from, selected.to), excerpt: true }
   })
-  if ([...references, ...requiredDocuments].reduce((n, r) => n + (r.text?.length ?? 0), text.length + to - from + (gate?.prompt.length ?? 0)) > maxContext) {
+  const workingLength = workingScene ? JSON.stringify(workingScene).length : 0
+  if ([...references, ...requiredDocuments].reduce((n, r) => n + (r.text?.length ?? 0), text.length + to - from + (gate?.prompt.length ?? 0) + workingLength) > maxContext) {
     throw new Problem("正文、选区副本和参考资料合计超过 9 万字符。请缩短章节或减少引用。")
   }
   const style = req.mode === "novel" ? "长篇小说，讲究叙述声音与留白，Markdown 正文。" :
     "中文电视剧。按分集、分场处理。剧本格式为场号及日夜内外地点，人物：，△可见动作，角色名：台词。保持场号与人物一致。不要虚构读取回执、校验码或验收进度。"
   return JSON.stringify({
-    version: req.version, ...(req.scene ? { workingScene: sceneInput(req.scene) } : { choiceCount: optionCount(req) }),
+    version: req.version, ...(workingScene ? { workingScene } : { choiceCount: optionCount(req) }),
     genre: gate?.stage === "独立研读" ? "资料研读" : book.info.studio ? "剧本工作台" : style,
     stage: gate?.stage, writingRules: gate?.prompt, creativity: gate?.creativity ?? "balanced",
     creativityInstruction: creativityInstructions[gate?.creativity ?? "balanced"], assignment: req.role, requiredDocuments,

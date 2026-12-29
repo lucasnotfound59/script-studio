@@ -65,7 +65,9 @@ export async function assemble(hub:MemoryHub,book:Book,ask:RequestBody,gate:Gate
   const hidden=new Set(choice.omit??[])
   const task=choice.task??taskOf(ask.prompt)
   const forced=gate.docs.map(d=>d.path)
-  const input:SuggestScope={path:ask.path,current:text.slice(0,15000),prompt:ask.prompt,query:[ask.prompt.slice(0,380),selected.slice(0,180),nearby].join("\n"),
+  const sequence=ask.scene?.sequence
+  const localCue=sequence?[sequence.original?.slice(0,180),sequence.prefix.slice(-220),sequence.plans.at(-1)?.slice(0,180)]:[]
+  const input:SuggestScope={path:ask.path,current:text.slice(0,15000),prompt:ask.prompt,query:[ask.prompt.slice(0,380),...localCue,selected.slice(0,180),nearby].join("\n"),
     allowed:gate.allowed,exclude:ask.refs,forced,task:gate.task,stage:gate.stage,hide:[],viewpoint:choice.mode,character:choice.character}
   let memory:Hints|undefined
   if(!hub.isDeferred(book)) {
@@ -105,7 +107,7 @@ export async function assemble(hub:MemoryHub,book:Book,ask:RequestBody,gate:Gate
   if(ask.role)add("role","对话分工","当前对话",ask.role,true,"此对话的分工")
   add("request","本次要求","作者",ask.prompt,true,"当前请求")
   if (ask.scene) {
-    const label = { draft: "整场试读", blind: "局部盲选", audit: "整场审读" }[ask.scene.action]
+    const label = { draft: "整场试读", blind: "局部盲选", audit: "整场审读", plan: "构思选择", paragraph: "逐段盲选" }[ask.scene.action]
     add("working-scene","本次要求",label,JSON.stringify(sceneInput(ask.scene)),true,"本轮工作稿与范围，不传未选的其他候选")
   } else add("choices","本次要求","创作方案数量",optionCount(ask)+" 版",true,"每处改稿或讨论的方案数，事实核对不受此限制")
   for(const item of gate.docs){
@@ -130,7 +132,9 @@ export async function assemble(hub:MemoryHub,book:Book,ask:RequestBody,gate:Gate
     }
     if(add("ref-"+path,"主动引用",path,body,false,range?"手动节选":"主动引用",{path,hash:file.hash,from:range?.from,to:range?.to}))refs.push(path)
   }
-  if(total()+tokens(selected)>budget)throw new Problem("必读资料、明确引用和选区超过本次预算。请增大上下文预算或减少主动引用，未截断必读文件。")
+  if(total()+tokens(selected)>budget)throw new Problem(ask.scene ?
+    "本场材料和必读资料超过本次预算。请缩小选区或提高上下文预算，已选内容和必读文件均未截断。" :
+    "必读资料、明确引用和选区超过本次预算。请增大上下文预算或减少主动引用，未截断必读文件。")
   const seen=new Set<string>()
   const age=currentGuard(ask.path,text,gate.docs)
   const details:{type:string;path?:string;name:string;version?:number;text:string;authority:string}[]=[]
@@ -172,13 +176,15 @@ export async function assemble(hub:MemoryHub,book:Book,ask:RequestBody,gate:Gate
   if (ask.scene && total() + tokens(selected) > budget) throw new Problem("工作稿或必读资料太长，请缩短试读范围或提高预算。")
   const desired=total()+tokens(text)+tokens(selected)
   const fixedChars=parts.reduce((n,r)=>n+(r.excluded?0:r.text.length),0)
-  const full=/全[文章书]|整[章节篇集]|通读|整份文档|逐章检查/.test(ask.prompt)
+  // "通读这场" refers to the supplied work, even inside a very long chapter.
+  const full=/全[文章书]|整[章节篇集]|整份文档|逐章检查/.test(ask.prompt) ||
+    (ask.scene ? /通读(?:本章|本书|这一章|整部|原文)/ : /通读/).test(ask.prompt)
   const requiredRoom=budget-total()-tokens(selected)
   const hardLimit=Math.min(requiredRoom,maxContext-fixedChars-selected.length-1000)
   if(hardLimit<300&&text.length>hardLimit)throw new Problem("可用正文空间不足，请增加预算或缩小选区。")
   let ranges=[{from:0,to:text.length}]
   if(desired>budget || fixedChars+text.length+selected.length>maxContext-1000) {
-    if(ask.scene && (full || ask.scene.action === "audit" && !ask.scene.work && !selected))
+    if(ask.scene && (full || ask.scene.action === "audit" && !ask.scene.work && !sequence?.prefix && !selected))
       throw new Problem("这章无法在一次请求中完整审读，请选中需要审读的场景。")
     if(full) {
       ranges=splitText(text,Math.max(1,hardLimit))
@@ -277,7 +283,8 @@ export async function assemble(hub:MemoryHub,book:Book,ask:RequestBody,gate:Gate
     !multipart&&scope.view!=="character"&&JSON.stringify(stored.turns)===JSON.stringify(history)
   // The token is a random handle scoped to the book, never an app-server credential.
   const thread=usable?stored!.thread!:hash(key+randomUUID())
-  const stamp=hash(JSON.stringify([parts.map(p=>[p.id,hash(p.text),p.excluded]),scope.view,scope.character,ask.prompt,from,to]))
+  const sceneScope=ask.scene?[key,currentHash,ask.version]:[]
+  const stamp=hash(JSON.stringify([parts.map(p=>[p.id,hash(p.text),p.excluded]),scope.view,scope.character,ask.prompt,from,to,...sceneScope]))
   if(!preview&&choice.preview&&choice.preview!==stamp)throw new Problem("预览后正文或引用已变化，请刷新「本次上下文」后再发送。",409)
   const packets=ranges.map(({from:start,to:end},i)=>{
     const req:RequestBody={...ask,text:text.slice(start,end),selection:multipart?{from:0,to:0}:{from:from-start,to:to-start},refs,
