@@ -24,6 +24,7 @@ import { revisions, revision, saveWithTrace, workflowRevision } from "./revision
 import { exportFeedback, saveFeedback } from "./feedback.ts"
 import { PluginHost } from "./plugins/host.ts"
 import { sceneArchive } from "./scene-store.ts"
+import { roundArchive } from "./round-store.ts"
 import { bookSearch } from "./book-search.ts"
 import { authorMarks } from "./marks.ts"
 import { checkManuscript } from "./manuscript-check.ts"
@@ -347,6 +348,7 @@ export function makeServer(storage: string, desktop?: DesktopBridge) {
       const path = z.string().min(1).parse(data.path)
       switch (route) {
         case "/api/cowrite": return json(res, await serial(book.info.id, () => sceneArchive(book, path, mode, data, memory)))
+        case "/api/cowrite-rounds": return json(res, await serial(book.info.id, () => roundArchive(book, path, mode, data, memory)))
         case "/api/read": return json(res, book.read(path))
         case "/api/gate": return json(res, await writingGate(book, path, mode, data.withText === true))
         case "/api/ack": {

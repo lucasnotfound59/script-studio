@@ -1,12 +1,15 @@
 import type { Frame, Review, Selection } from "./types.ts"
 
 export type SceneAction = "draft" | "blind" | "audit"
+export type SceneSequence = { plans: string[]; prefix: string; original?: string }
 export interface SceneTask {
   action: SceneAction
   brief?: string
   work?: string
   range?: Selection
   count?: number
+  sequence?: SceneSequence
+  clarification?: { request: string; question: string }
 }
 export interface Option { text: string; effect: string }
 export interface Passage extends Selection {
@@ -33,10 +36,16 @@ export interface Scene {
   scene: string
   rev: number
   forkedFrom?: { scene: string; rev: number }
+  fromRounds?: {
+    scene: string; rev: number; plans: string[]; prefix: string; points?: string[]
+    planChoices?: { round: number; choice: string }[]
+    compare?: { scene: string; rev: number }
+  }
   brief: string
   origin: Origin
   position?: Selection & { hash: string; conflict: boolean }
   references?: Origin["refs"]
+  annotation?: { feedback?: string; next?: string }
   choice?: { at: string; action: "keep" | "replace" | "delete" | "compose"; number?: number }
   text: string
   points: Point[]
@@ -60,6 +69,8 @@ const ordinal = (digit: string) => {
 // Only literal, unambiguous references to the visible numbered points. A vague
 // endorsement or an out-of-range number never authorizes a replacement.
 export function sceneInstruction(input: string) {
+  const combined = /^(?:换成|改成|用)\s*第?([①②③一二三123])(?:处)?的第?([①②③一二三123])(?:句|种|版)[，,、\s]*(?:其余|其他)(?:过|通过)[。!！]?$/u.exec(input.trim())
+  if (combined) return { kind: "pick" as const, point: ordinal(combined[1]), option: ordinal(combined[2]), approve: true }
   const target = /^第?\s*([①②③一二三123])\s*处[，,:：\s]*(.+)$/su.exec(input.trim())
   if (!target) return
   const point = ordinal(target[1])
@@ -84,8 +95,10 @@ export function replacePassage(sheet: Scene, target: Pick<Passage, "quote" | "fr
     throw new Error("试读稿已经变化，请重新选取。")
   if (sheet.local && (sheet.local.from !== target.from || sheet.local.to !== target.to))
     throw new Error("请先处理当前盲选。")
+  const locked = sheet.fromRounds?.prefix.length ?? 0
+  if (target.from < locked) throw new Error("已选前文按原样保留。请回到逐段记录调整。")
   const next = sheet.text.slice(0, target.from) + text + sheet.text.slice(target.to)
-  if (!next.trim()) throw new Error("不能清空整场。想放弃试读稿，请点「搁置」。")
+  if (!next.slice(locked).trim()) throw new Error("不能清空整场。想放弃试读稿，请点「搁置」。")
   if (next.length > sceneLimit) throw new Error("工作稿过长，请缩短这一段。")
   const diff = text.length - target.quote.length
   const points = sheet.points.filter(p => p.to <= target.from || p.from >= target.to)
