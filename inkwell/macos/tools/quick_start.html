@@ -7,7 +7,13 @@
     @page { size: A4; margin: 0; }
     * { box-sizing: border-box }
     html { background: #e8e9e3; color: #303932; font: 10.6pt/1.58 "PingFang SC", "Microsoft YaHei", sans-serif; }
-    body { margin: 0 auto; width: 210mm; height: 297mm; padding: 12mm 15mm 10mm; background: #fffef9; display: flex; flex-direction: column; }
+    body { margin: 0 auto; width: 210mm; }
+    .page { width: 210mm; height: 297mm; padding: 12mm 15mm 10mm; background: #fffef9; display: flex; flex-direction: column; }
+    .page + .page { break-before: page; }
+    .page > * { flex-shrink: 0; }
+    .writing .step { padding-block: 4mm; }
+    .writing .lead { margin-bottom: 4mm; }
+    blockquote { margin: 2mm 0; border-left: 1mm solid #739a82; background: #f0f3eb; color: #224a36; padding: 3mm 4mm; font: 12pt/1.6 "Songti SC",serif; }
     header { display: flex; align-items: center; border-bottom: .35mm solid #d8ded3; padding-bottom: 4.5mm; gap: 2.5mm }
     header img { width: 9mm }
     header b { font: bold 21pt/1 Georgia,serif; color: #254a39; letter-spacing: -.5pt }
@@ -31,19 +37,20 @@
   </style>
 </head>
 <body>
-  <header><img src="BRAND_ICON" alt=""><b>Inkwell</b><span>Mac 入门指南　·　VERSION</span></header>
+<main class="page">
+  <header><img src="BRAND_ICON" alt=""><b>Inkwell</b><span>Mac 入门指南　·　VERSION　　1 / 2</span></header>
   <h1>从第一句话，到一部作品</h1>
   <p class="lead">首次打开，点「试读示例」，跟着教程选排版、设置 AI、练习审阅。可从「帮助 → 新手教程」重新开始。</p>
   <div class="intro">
-    <div><span class="num">01</span><h2>安装和更新</h2><p>双击 DMG，把 Inkwell 拖入「应用程序」。拷贝完成后推出安装盘，双击应用打开。</p><p>联网时约每 15 分钟检查新版。可从「Inkwell → 检查更新」关闭自动检查。升级前先保存并退出旧版。</p></div>
+    <div><span class="num">01</span><h2>安装和更新</h2><p>双击 DMG，把 Inkwell 拖入「应用程序」。拷贝完成后推出安装盘，双击应用打开。</p><p>旧版可从「Inkwell → 检查更新」下载并校验安装盘。先保存、备份作品，退出旧版后再替换。默认联网时约每 15 分钟检查一次。</p></div>
     <img src="WELCOME_PANEL" alt="Inkwell 首次启动界面">
   </div>
   <div class="step"><span class="num">02</span><div><h2>开始创作，或接着写</h2>
     <p><strong>小说</strong>　填书名，选择存放位置。写几句大纲，打开第一章，点「查看必读」核对资料。</p>
     <p><strong>剧本</strong>　新建后点「工作台进度」开始立项。已有工作台项目或 Markdown 小说，点「打开已有作品」，选择整部作品的文件夹。</p>
   </div></div>
-  <div class="step"><span class="num">03</span><div><h2>让 Agent 自动切片分类</h2>
-    <p>点「智能导入」，选择文件或资料文件夹，核对清单并同意阅读。点「开始阅读并整理」。在「原文切片」中可改分类或调整分界，再点「更新预览」。确认后才写入。</p>
+  <div class="step"><span class="num">03</span><div><h2>从旧稿整理一部新作品</h2>
+    <p>点「智能导入」，选择文件或资料文件夹，核对清单并同意阅读。点「开始阅读并整理」。可以调整分类和分段。确认后在指定工作区新建作品，原文件夹保持只读。</p>
   </div></div>
   <div class="step"><span class="num">04</span><div><h2>写作、审阅与保存</h2>
     <p>选一段，点「润色文段」，核对「本次上下文」后发送。默认请求 3 版，可改成 1 版或 5 版。建议模式下，点标题比较，点「接受」才写入。「只讨论」可以选一个方向继续聊。</p>
@@ -56,5 +63,32 @@
     <p><strong>应用签名</strong>　此版仅做本地签名，未经过 Apple 公证。如果系统无法验证开发者，请保留安全设置并向提供者索取已公证版本。</p>
   </div>
   <footer><span>Apple M 系列芯片　·　macOS 14 或更新版本</span><a href="https://support.apple.com/zh-cn/102445">Apple 应用安全说明 ↗</a></footer>
+</main>
+<main class="page writing">
+  <header><img src="BRAND_ICON" alt=""><b>Inkwell</b><span>长篇写作与小说共写　·　VERSION　　2 / 2</span></header>
+  <h1>写一场戏，留一处伏笔</h1>
+  <p class="lead">打开示例《雾港来信》，按提示核读资料。从下面任意一步开始都可以。</p>
+  <div class="step"><span class="num">01</span><div><h2>边写边核对前文</h2>
+    <p>在第一章点「搜正文」或按 ⌥⌘F，查找「灯塔」。点第二章结果右边的「对照」，原句会在右栏亮起。你可以继续在中间写第一章。看完点「返回对话」。</p>
+    <p>选中一句按 ⇧⌘M，标为「伏笔」。点左侧「书签批注」查看待改或标记完成。换章查完资料，点章节目录旁的书本图标，回到上次动笔处。</p>
+  </div></div>
+  <div class="step"><span class="num">02</span><div><h2>从一句话开始共写</h2>
+    <p>在小说正文右栏点「共写一场」。可以用「理清这一场」梳理人物知道什么，也可以直接在本场要求里写一句。</p>
+    <blockquote>她在码头等最后一班船。停在她认出那把伞的瞬间。</blockquote>
+    <p>想先看全文就点「试写一场」。犹豫剧情方向时点「先选构思」。每次模型请求都要点「确认发送」。想离线试写，点「自己起笔」。</p>
+  </div></div>
+  <div class="step"><span class="num">03</span><div><h2>只改你想改的句子</h2>
+    <p>整场试读时可以选一句自写，或输入「第②处改冷一点」。喜欢逐段挑选就点「逐段盲选」，用「拼合 / 自写」摘句。「拼成试读稿」只拼入已选正文，构思单独保留。</p>
+    <p>输入「过」并回车只确认工作稿。可以接着写下一场，或点「送入正文审阅」，核对差异后点「接受」才写进原稿。</p>
+  </div></div>
+  <div class="step"><span class="num">04</span><div><h2>接续旧稿，比较两种写法</h2>
+    <p>打开已有作品文件夹，在「共写一场 → 接续存档」里核对场景、轮次和位置。另存为新分支后，原存档保留。点「同场盲读」可匿名对照两稿，记录感受后揭晓来源。</p>
+  </div></div>
+  <div class="step"><span class="num">05</span><div><h2>交一份干净的稿子</h2>
+    <p>左下角点「合稿导出」，选择篇章、调整顺序，再核对预览。可以导出 Word、Markdown 或纯文本。导出前如果文稿有变，重新读取再核对。</p>
+  </div></div>
+  <div class="note"><p><strong>分享前检查</strong>　合稿不带书签批注、待审建议和未采纳的工作稿。直接写进正文的备注会一起导出。整个作品文件夹中另有历史稿和私人记录，请谨慎分享。</p></div>
+  <footer><span>Inkwell　·　Mac 入门指南</span><a href="https://github.com/lucasnotfound59/script-studio/releases/tag/inkwell-vVERSION">查看本版发布说明 ↗</a></footer>
+</main>
 </body>
 </html>

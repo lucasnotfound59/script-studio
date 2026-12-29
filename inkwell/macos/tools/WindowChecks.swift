@@ -56,11 +56,11 @@ func runNativeChecks(_ web: WKWebView) {
           count.value = "5"
           count.dispatchEvent(new Event("change", {bubbles:true}))
           await beat()
-          window.inkwellWindow.updateNotice('0.9.1')
-          await until(() => button("有新版本 0.9.1"), "sidebar update link")
+          window.inkwellWindow.updateNotice('0.10.1')
+          await until(() => button("有新版本 0.10.1"), "sidebar update link")
           require(!button("查看更新"), "no automatic toast in pure local mode")
           window.inkwellWindow.updateNotice('')
-          await until(() => !button("有新版本 0.9.1"), "clear update link")
+          await until(() => !button("有新版本 0.10.1"), "clear update link")
         }
         const checks = { isWebKit: /AppleWebKit/.test(navigator.userAgent), privateCookie: !document.cookie.includes("InkwellWindow"), firstRun: !!first,
           origin: location.origin, fit: document.documentElement.scrollWidth <= innerWidth }

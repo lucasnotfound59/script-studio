@@ -44,10 +44,10 @@ npm run package:mac -- --dest .runtime/next-mac
 
 ```sh
 npm run test:updates -- --live
-npm run test:updates -- --verify-published artifacts/0.8.0-local/Inkwell-0.8.0-macOS-arm64.dmg --from-app artifacts/Inkwell.app --from-app .runtime/released-050/Inkwell.app
+npm run test:updates -- --verify-published artifacts/0.10.0-local/Inkwell-0.10.0-macOS-arm64.dmg --from-app artifacts/0.9.0-local/Inkwell.app --from-app artifacts/0.8.2-local/Inkwell.app
 ```
 
-第二条命令按这次 0.8.0 构建的本地目录举例。`--from-app` 可重复传入，先核对每个旧包的签名和应用标识，再读取版本。每个版本分别通过正式 Swift 客户端查询公开更新源。首个版本继续实际下载、校验、复核隔离标记并比对安装包字节。不会启动或替换旧应用。没有留存旧应用时省略这组参数，测试将以 0.5.0 作为起始版本。
+第二条命令以 0.10.0 的构建目录为例。`--from-app` 可重复传入，先核对每个旧包的签名和应用标识，再读取版本。每个版本分别通过正式 Swift 客户端查询公开更新源。首个版本继续实际下载、校验、复核隔离标记并比对安装包字节。不会启动或替换旧应用。没有留存旧应用时省略这组参数，测试将以 0.5.0 作为起始版本。
 
 `npm run test:mac` 在独立目录中启动发行包里的服务，检查跨来源请求、窗口认证、新书、剧本流程、PDF 提取和本机 HTTP 测试接口。默认不会调用任何模型。
 
@@ -58,7 +58,7 @@ python3 -I -B macos/tools/build_app.py --dest .runtime/window-check --qa
 python3 -B tests/mac_window.py '.runtime/window-check/Inkwell QA.app'
 ```
 
-以下命令使用本机 Chrome 与 Playwright 测试两份隔离配置之间的对话导入导出、四步教程及剧本队列。剧本导入默认使用本地协议测试服务，检查限流、续读和原稿保护。测试中的界面截图用于生成一页中文 PDF、离线指南和一份可独立打开的介绍页，输出位于 `output/`。
+以下命令使用本机 Chrome 与 Playwright 测试两份隔离配置之间的对话导入导出、四步教程及剧本队列。剧本导入默认使用本地协议测试服务，检查限流、续读和原稿保护。测试中的界面截图用于生成两页中文 PDF、离线指南和一份可独立打开的介绍页，输出位于 `output/`。
 
 ```sh
 python3 -m venv .venv
@@ -94,7 +94,7 @@ python3 -I -B macos/tools/build_app.py --dest artifacts/preview --preview
 
 Mac 应用读取 `lucasnotfound59/script-studio` 的公开 Releases 列表。应用只识别 `inkwell-v主版本.次版本.修订号` 格式的正式标签和完全匹配的 `Inkwell-版本-macOS-arm64.dmg` 资源。未发布的草稿、GitHub 预发布、工作台标签、没有有效 SHA-256 的新包都不会被提供给用户安装。仓库的 Latest 专供原剧本工作台，应用不依赖这个别名。
 
-每次发布先更新应用版本和构建号，准备对应的 `macos/releases/inkwell-v版本.md`，完成上述构建、验收和中文指南生成。如构建在子目录，可传入 `npm run prepare:github -- --dest artifacts/0.8.0-local`，默认目录为 `artifacts/`。命令在 `.runtime/github-版本/` 核验并单独备好 DMG、ZIP、PDF 和 SHA256SUMS。这一步不会上传任何文件。
+每次发布先更新应用版本和构建号，准备对应的 `macos/releases/inkwell-v版本.md`，完成上述构建、验收和中文指南生成。如构建在子目录，可传入 `npm run prepare:github -- --dest artifacts/0.10.0-local`，默认目录为 `artifacts/`。命令在 `.runtime/github-版本/` 核验并单独备好 DMG、ZIP、PDF 和 SHA256SUMS。这一步不会上传任何文件。
 
 得到发布授权后，在 GitHub 建立同名独立草稿，用 `--latest=false` 明确保留工作台的 Latest。仅上传已核验的四个文件。公开前逐个比对 GitHub 的附件大小和摘要，并确认说明、目标提交和标签。发布草稿时显式设置 `make_latest` 为字符串 `false`。发布后核实原 Latest 的 ID、标签和附件摘要不变，再用上面的联网检查核对下载。详细参数见 [GitHub Releases API](https://docs.github.com/en/rest/releases/releases)。
 

@@ -20,8 +20,10 @@ with sync_playwright() as p:
         page.set_content(source)
         page.emulate_media(media="print")
         page.evaluate("document.fonts.ready")
-        height, limit = page.evaluate("[document.body.scrollHeight,document.body.clientHeight]")
-        assert height <= limit+1, f"Guide needs {height}px, expected at most {limit}px"
+        sections = page.locator(".page").evaluate_all("nodes => nodes.map(n => [n.scrollHeight, n.clientHeight, n.scrollWidth, n.clientWidth])")
+        assert len(sections) == 2
+        for index, (height, limit, width, available) in enumerate(sections, 1):
+            assert height <= limit+1 and width <= available+1, f"Guide page {index} overflows: {width}x{height} vs {available}x{limit}"
         page.pdf(path=out / "Inkwell-快速上手.pdf", print_background=True, prefer_css_page_size=True, tagged=True)
     finally:
         browser.close()
